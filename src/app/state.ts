@@ -93,8 +93,8 @@ export interface Ctx {
   exportPlan(): void;
   /** Fichier du projet en cours (pour « Enregistrer »). */
   file: FileState;
-  /** Ouvre l'atelier de création (nouveau meuble, ou création existante à modifier). */
-  openAtelier(creationId?: string): void;
+  /** Ouvre l'atelier de création (nouveau meuble, création existante à modifier, ou copie d'une création si `copy`). */
+  openAtelier(creationId?: string, copy?: boolean): void;
   /** Montre une image posée : vue 3D, caméra face à elle. */
   showImage(id: string): void;
 }

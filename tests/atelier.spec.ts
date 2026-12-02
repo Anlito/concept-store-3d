@@ -94,6 +94,32 @@ test('modifier une création met à jour les meubles déjà posés', async ({ pa
   expect(d.objects[0].size.w).toBeCloseTo(1.8, 3);
 });
 
+test('dupliquer une création : copie à recolorer, l’original ne change pas', async ({ page }) => {
+  await openSample(page);
+  await buildTable(page);
+  await page.getByRole('button', { name: 'Ajouter à Mes créations' }).click();
+  const card = page.locator('.fc', { hasText: 'Table de dégustation' });
+  await card.hover();
+  await card.getByTitle('Dupliquer (repartir de ce meuble)').click();
+  await expect(page.getByTestId('atelier')).toContainText('Copie de « Table de dégustation »');
+  await expect(page.locator('.at-name-in')).toHaveValue('Table de dégustation (copie)');
+  await expect(page.locator('.at-total')).toHaveText('Total : 140 × 70 × 76 cm');
+  await page.locator('.at-row', { hasText: 'Plan 1' }).click();
+  await page.getByTestId('atelier-panel').getByRole('button', { name: 'Noir' }).click();
+  await page.getByRole('button', { name: 'Ajouter à Mes créations' }).click();
+  await expect(page.getByText('ajouté à Mes créations')).toBeVisible();
+  const d = await doc(page);
+  expect(d.creations.map((c: any) => c.name)).toEqual(['Table de dégustation', 'Table de dégustation (copie)']);
+  expect(d.creations[0].id).not.toBe(d.creations[1].id);
+  expect(d.creations[1].volumes).toHaveLength(5);
+  expect(d.creations[1].volumes[0].color).not.toBe(d.creations[0].volumes[0].color);
+  // Copie d'une copie : numérotée
+  const copie = page.locator('.fc', { hasText: 'Table de dégustation (copie)' });
+  await copie.hover();
+  await copie.getByTitle('Dupliquer (repartir de ce meuble)').click();
+  await expect(page.locator('.at-name-in')).toHaveValue('Table de dégustation (copie 2)');
+});
+
 test('une création est réutilisable dans un autre projet du même poste, et enregistrée dans le fichier', async ({ page }, info) => {
   await page.addInitScript(() => { delete (window as any).showSaveFilePicker; delete (window as any).showOpenFilePicker; });
   await page.goto(distUrl('index.html'));

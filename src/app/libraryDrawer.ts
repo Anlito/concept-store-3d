@@ -106,6 +106,7 @@ export function libraryDrawer(ctx: Ctx) {
       it.source === 'moi' && it.where === 'poste' ? h('span', { class: 'fc-badge', title: 'Créé dans un autre projet sur ce poste' }, 'Poste') : null,
       it.source === 'moi' ? h('span', { class: 'fc-actions' },
         h('span', { role: 'button', title: 'Modifier dans l’atelier', onclick: (e: MouseEvent) => { e.stopPropagation(); ctx.openAtelier(it.id); } }, icon('edit')),
+        h('span', { role: 'button', title: 'Dupliquer (repartir de ce meuble)', onclick: (e: MouseEvent) => { e.stopPropagation(); ctx.openAtelier(it.id, true); } }, icon('content_copy')),
         h('span', { role: 'button', title: 'Supprimer', onclick: (e: MouseEvent) => { e.stopPropagation(); void deleteCreation(ctx, it.id); } }, icon('delete'))) : null,
       it.source === 'prof' ? h('span', { class: 'fc-actions' },
         h('span', { role: 'button', title: 'Corriger la taille ou l’orientation', onclick: (e: MouseEvent) => { e.stopPropagation(); void correctProf(it); } }, icon('tune'))) : null);

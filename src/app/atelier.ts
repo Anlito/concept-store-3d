@@ -115,10 +115,13 @@ function matierePicker(list: MatiereInfo[], get: () => Matiere | undefined, set:
   return { el: h('div', { class: 'mt-g' + (small ? ' mt-sm' : '') }, btns), refresh };
 }
 
-export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; back: () => void; done: (id: string) => void }) {
-  const editing = !!opts.creation;
-  const st = new Store<Creation>(opts.creation ? structuredClone(opts.creation)
-    : { id: 'c-' + uid(), name: 'Mon meuble', cat: 'decor', team: ctx.store.doc.team.name, volumes: [], updated: 0 });
+export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: boolean; back: () => void; done: (id: string) => void }) {
+  // Copie : on repart d'une création existante, enregistrée comme un nouveau meuble (l'original ne change pas).
+  const copy = !!opts.creation && !!opts.copy;
+  const editing = !!opts.creation && !copy;
+  const st = new Store<Creation>(opts.creation
+    ? (copy ? { ...structuredClone(opts.creation), id: 'c-' + uid(), name: copyName(opts.creation.name), team: ctx.store.doc.team.name, updated: 0 } : structuredClone(opts.creation))
+    :{ id: 'c-' + uid(), name: 'Mon meuble', cat: 'decor', team: ctx.store.doc.team.name, volumes: [], updated: 0 });
   let sel: string | null = st.doc.volumes[0]?.id ?? null;
   // Volume de référence pour « Placer par rapport à » : par défaut, le volume choisi juste avant.
   let refId: string | null = null, prevSel: string | null = null;
@@ -416,7 +419,7 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; back: () =>
   const undo = h('button', { class: 'btn btn-ghost', type: 'button', title: 'Annuler (Ctrl+Z)', onclick: () => { st.undo(); } }, icon('undo'), 'Annuler');
   const redo = h('button', { class: 'btn btn-ghost', type: 'button', title: 'Rétablir (Ctrl+Y)', onclick: () => { st.redo(); } }, icon('redo'), 'Rétablir');
   const back = async () => {
-    if (st.canUndo) {
+    if (st.canUndo || copy) {
       const c = await choose('Quitter l’atelier ?', 'Ton meuble n’est pas encore dans « Mes créations ».', [
         { label: 'Rester', value: 'non', cls: 'btn-ghost' }, { label: 'Quitter sans enregistrer', value: 'oui', cls: 'btn-danger' }, { label: 'Enregistrer', value: 'save', cls: 'btn-primary', icon: 'bookmark_add' }]);
       if (c === 'save') { await save(); return; }
@@ -429,7 +432,7 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; back: () =>
       h('div', { class: 'tb-l' },
         h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => void back() }, icon('arrow_back'), 'Retour à la boutique'),
         h('div', { class: 'tb-title' }, h('div', { class: 'tb-name', style: { pointerEvents: 'none' } }, 'Atelier de mobilier'),
-          h('div', { class: 'tb-status', style: { color: 'var(--text-3)' } }, editing ? 'Modifier une création' : 'Nouveau meuble'))),
+          h('div', { class: 'tb-status', style: { color: 'var(--text-3)' } }, editing ? 'Modifier une création' : copy ? `Copie de « ${opts.creation!.name} »` : 'Nouveau meuble'))),
       h('div'),
       h('div', { class: 'tb-r' }, helpButton(), undo, redo)),
     h('div', { class: 'ed-body' }, left,
@@ -489,6 +492,13 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; back: () =>
   return el;
 }
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
+/** « Table » → « Table (copie) », « Table (copie) » → « Table (copie 2) »… (40 caractères maximum). */
+function copyName(name: string) {
+  const m = /^(.*?) \(copie(?: (\d+))?\)$/.exec(name);
+  const base = m ? m[1] : name, n = m ? +(m[2] ?? 1) + 1 : 1;
+  const suffix = n === 1 ? ' (copie)' : ` (copie ${n})`;
+  return base.slice(0, 40 - suffix.length) + suffix;
+}
 const norm360 = (a: number) => ((Math.round(a * 10) / 10) % 360 + 360) % 360;
 type Align = 'centre' | 'centreX' | 'centreY' | 'dessus' | 'sol' | 'bas' | 'gauche' | 'droite' | 'devant' | 'derriere';
 /** Encombrement réel d'un volume (rotation comprise), dans le repère 3D. */

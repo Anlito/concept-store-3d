@@ -33,11 +33,11 @@ const ctx: Ctx = {
   home: () => void leaveToHome(),
   exportPlan: () => { leaveScreen(); app.replaceChildren(exportScreen(ctx, backToEditor)); },
   showImage: id => { if (editor) requestAnimationFrame(() => editor!.view3d.lookAtImage(id)); },
-  openAtelier: id => {
+  openAtelier: (id, copy) => {
     leaveScreen();
     const creation = id ? findCreation(ctx, id) : undefined;
     app.replaceChildren(atelierScreen(ctx, {
-      creation, back: backToEditor,
+      creation, copy, back: backToEditor,
       done: () => { backToEditor(); ui.set({ tool: 'mobilier', sel: null, libraryTab: 'moi', libraryOpen: false }); ui.set({ libraryOpen: true }); },
     }));
   },

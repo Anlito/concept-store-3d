@@ -97,6 +97,7 @@ export const FAQ: Record<FaqGroup, Faq[]> = {
     { q: 'Comment importer un modèle Tinkercad ?', a: 'Dans Tinkercad : **Exporter › OBJ**. Ici : **Importer un fichier Tinkercad (OBJ)** et choisis le .zip ou le .obj (5 Mo maximum).' },
     { q: 'Mon modèle importé est couché ou trop grand.', a: '**Redresser** le remet debout, **Taille d’origine** reprend les mesures de Tinkercad.' },
     { q: 'Comment modifier une création plus tard ?', a: 'Bibliothèque › **Mes créations** › crayon sur le meuble.' },
+    { q: 'Comment faire le même meuble dans d’autres couleurs ?', a: 'Bibliothèque › **Mes créations** › bouton **Dupliquer** (deux feuilles) sur le meuble : l’Atelier s’ouvre sur une **copie**. Change couleurs, matières ou tailles, puis **Ajouter à Mes créations**. L’original ne change pas.' },
     { q: 'Comment réutiliser mes créations dans un autre projet ?', a: 'Bibliothèque › Mes créations › **Importer d’un autre projet**.' },
   ],
   plan: [
