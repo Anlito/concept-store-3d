@@ -52,6 +52,7 @@
 .vp-hints { position: absolute; left: 20px; bottom: 20px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
 .pill { height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 8px; border-radius: 999px; background: rgba(255,255,255,.9); font-size: 13px; font-weight: 700; color: var(--text-2); white-space: nowrap; }
 .pill .ic { font-size: 18px; }
+.pill[hidden] { display: none; }
 .vp-zoom { position: absolute; right: 20px; bottom: 20px; display: flex; gap: 4px; padding: 4px; background: #fff; border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
 .vp-zoom button { width: 40px; height: 40px; border: none; border-radius: 10px; background: transparent; cursor: pointer; color: var(--ink); font-size: 22px; display: flex; align-items: center; justify-content: center; }
 .vp-zoom button:hover { background: var(--track); }

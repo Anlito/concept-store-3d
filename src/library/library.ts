@@ -127,7 +127,7 @@ function prepare(root: THREE.Object3D): THREE.MeshStandardMaterial | null {
   root.traverse(o => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    m.castShadow = true; m.receiveShadow = true;
+    m.castShadow = !m.userData.dessin; m.receiveShadow = true; // les calques de dessin ne font pas d'ombre
     const mats = Array.isArray(m.material) ? m.material : [m.material];
     const conv = mats.map(src => {
       let r = replaced.get(src);

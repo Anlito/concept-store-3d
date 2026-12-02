@@ -5,6 +5,7 @@ import { meshParts } from './objImport';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { isTransparent, matiereMaterial, projectUV } from './matieres';
 import { ACCENT_DEFAUT, elementParts } from './elements3d';
+import { addDessins } from './dessins3d';
 export { MATIERES } from './matieres';
 
 /* Volumes de l'atelier : valeurs par défaut, encombrement, et construction en 3D.
@@ -116,6 +117,7 @@ export function volumeMesh(v: Volume): THREE.Object3D {
     holder.position.set(v.x + bw / 2, v.z + bh / 2, v.y + bd / 2);
     holder.rotation.set(r(v.tiltX ?? 0), -r(v.rot), -r(v.tiltY ?? 0), 'YXZ');
     holder.userData.volume = v.id;
+    addDessins(holder, v, bw, bh, bd);
     return holder;
   }
   let g: THREE.BufferGeometry;
@@ -144,6 +146,7 @@ export function volumeMesh(v: Volume): THREE.Object3D {
   m.castShadow = !clear; m.receiveShadow = true; // le verre ne fait pas d'ombre pleine
   if (clear) m.renderOrder = 2; // dessiné après les volumes opaques
   m.userData.volume = v.id;
+  addDessins(m, v, bw, bh, bd);
   return m;
 }
 

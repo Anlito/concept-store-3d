@@ -323,3 +323,55 @@ test('éléments de meuble (pieds, étagère, porte, tiroirs, rideau…) et mati
     return tex > 0 && metal > 0;
   })).toBe(true);
 });
+
+test('crayon : dessiner et écrire sur les faces d’un volume, gardé dans la boutique', async ({ page }) => {
+  await openSample(page);
+  await page.getByTestId('library').getByRole('button', { name: 'Créer un meuble' }).click();
+  await page.getByRole('button', { name: 'Ajouter : Boîte', exact: true }).click();
+  const panel = page.getByTestId('atelier-panel');
+  await setField(page, 'Longueur', 100); await setField(page, 'Hauteur', 80);
+  await page.getByTestId('pen-start').click();
+  await expect(panel).toContainText('Crayon et texte');
+  // La vue est face au devant : un trait au feutre rouge glissé au milieu de l'écran
+  const box = (await page.locator('.vp-3d canvas').boundingBox())!;
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await panel.getByRole('button', { name: 'Rouge', exact: true }).click();
+  await page.mouse.move(cx - 80, cy); await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(cx - 80 + i * 20, cy + (i % 2) * 15);
+  await page.mouse.up();
+  await expect(panel.getByRole('button', { name: 'Devant · 1' })).toBeVisible();
+  // Un texte sur la même face, puis la gomme
+  await page.getByTestId('pen-tools').getByRole('button', { name: 'Texte' }).click();
+  await panel.getByLabel('Texte à écrire').fill('SOLDES');
+  await panel.getByRole('button', { name: 'Affiche' }).click();
+  await page.mouse.click(cx, cy - 60);
+  await expect(panel.getByRole('button', { name: 'Devant · 2' })).toBeVisible();
+  await page.getByTestId('pen-tools').getByRole('button', { name: 'Gomme' }).click();
+  await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 30, cy); await page.mouse.up();
+  await expect(panel.getByRole('button', { name: 'Devant · 3' })).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(panel.getByRole('button', { name: 'Devant · 2' })).toBeVisible();
+  // Une autre face, choisie par le bouton : la vue tourne, on dessine au crayon
+  await panel.getByRole('button', { name: 'Dessus', exact: true }).click();
+  await page.getByTestId('pen-tools').getByRole('button', { name: 'Pinceau' }).click();
+  await page.mouse.move(cx - 40, cy - 20); await page.mouse.down(); await page.mouse.move(cx + 40, cy + 20, { steps: 6 }); await page.mouse.up();
+  await expect(panel.getByRole('button', { name: 'Dessus · 1' })).toBeVisible();
+  await page.getByTestId('pen-stop').click();
+  await expect(panel).toContainText('3 traits ou textes sur ce volume');
+  await expect(page.locator('.at-total')).toHaveText('Total : 100 × 40 × 80 cm'); // le dessin ne change pas la taille du meuble
+  await page.getByRole('button', { name: 'Ajouter à Mes créations' }).click();
+  const v = (await doc(page)).creations.at(-1).volumes[0];
+  expect(v.dessins.devant.map((d: any) => d.k)).toEqual(['trait', 'texte']);
+  expect(v.dessins.devant[0]).toMatchObject({ outil: 'feutre', c: '#B3262E', e: 0.01 });
+  expect(v.dessins.devant[0].p.length).toBeGreaterThan(6);
+  expect(v.dessins.devant[1]).toMatchObject({ t: 'SOLDES', police: 'affiche' });
+  expect(v.dessins.dessus[0].outil).toBe('pinceau');
+  // Posé dans la boutique : les calques de dessin sont là, sans ombre
+  await page.locator('.fc', { hasText: 'Mon meuble' }).first().dblclick();
+  await page.getByRole('button', { name: 'Vue 3D' }).click();
+  await expect.poll(() => page.evaluate(() => {
+    let n = 0;
+    (window as any).cs3d.editor.view3d.scene.getObjectByName('objets').traverse((c: any) => { if (c.isMesh && c.userData.dessin && !c.castShadow && c.material.map) n++; });
+    return n;
+  })).toBe(2);
+});

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Ctx } from './state';
-import type { Creation, Matiere, Poignee, Volume, VolumeType } from '../model/types';
+import type { Crayon, Creation, Face, Matiere, Poignee, Police, Volume, VolumeType } from '../model/types';
+import { CRAYONS, FACES, POLICES, type FaceFrame, canDraw, dessinCount, faceFrame, nearestFace } from '../library/dessins3d';
 import { Store } from '../model/store';
 import { uid } from '../model/geometry';
 import { h, icon } from '../ui/dom';
@@ -83,6 +84,22 @@ const PICTO: Record<VolumeType, string> = {
 };
 const cmStr = (m: number) => String(Math.round(m * 100));
 
+/** Réglages du crayon (gardés d'un volume à l'autre pendant la séance). */
+interface Pen {
+  on: boolean; face: Face; tool: Crayon | 'texte'; color: string; size: number;
+  texte: string; police: Police; taille: number; gras: boolean;
+}
+const EPAISSEURS = [{ value: 0.004, label: 'Fin' }, { value: 0.01, label: 'Moyen' }, { value: 0.025, label: 'Épais' }, { value: 0.06, label: 'Très épais' }];
+const TAILLES = [{ value: 0.03, label: 'Petit' }, { value: 0.06, label: 'Moyen' }, { value: 0.12, label: 'Grand' }, { value: 0.2, label: 'Très grand' }];
+/** Ce dont la vue 3D a besoin pour dessiner. */
+interface PenHooks {
+  pen: Pen;
+  /** Face choisie en cliquant sur le volume (ou sur un autre volume). */
+  pick(id: string, face: Face): void;
+  /** Texte posé à cet endroit de la face. */
+  placeText(x: number, y: number): void;
+}
+
 /** Grille de choix (variante d'un élément, type de poignée). */
 function choiceGrid<T>(opts: { value: T; label: string }[], get: () => T, set: (v: T) => void): Bound {
   const btns = opts.map(o => h('button', { class: 'chx', type: 'button', onclick: () => set(o.value) }, o.label));
@@ -130,6 +147,34 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
 
   // ---------- Vue 3D ----------
   const view = new AtelierView(st, () => sel, id => { sel = id; renderAll(); });
+
+  // ---------- Crayon : dessiner et écrire sur les faces ----------
+  const pen: Pen = { on: false, face: 'devant', tool: 'feutre', color: '#2E2D2B', size: 0.01, texte: '', police: 'arrondie', taille: 0.06, gras: false };
+  const penHooks: PenHooks = {
+    pen,
+    pick: (id, face) => {
+      const changed = id !== sel;
+      sel = id; pen.face = face;
+      if (changed && !canDraw(vol()!)) { stopPen(); toast('Le crayon marche sur les volumes à faces planes : boîte, plan, porte, tiroirs, étagère…', undefined, 'warning'); return; }
+      renderAll(); view.lookAtFace(face);
+    },
+    placeText: (x, y) => {
+      const t = pen.texte.trim();
+      if (!t) { toast('Écris d’abord ton texte dans le panneau de droite.', undefined, 'warning'); return; }
+      edit(v => { const l = ((v.dessins ??= {})[pen.face] ??= []); l.push({ k: 'texte', t, c: pen.color, police: pen.police, e: pen.taille, x: r3(x), y: r3(y), ...(pen.gras ? { gras: true } : {}) }); });
+    },
+  };
+  function startPen(face?: Face) {
+    const v = vol(); if (!v || !canDraw(v)) return;
+    pen.on = true;
+    if (face) pen.face = face;
+    else if (!v.dessins?.[pen.face]?.length) pen.face = (FACES.find(f => v.dessins?.[f.value]?.length)?.value) ?? 'devant';
+    renderAll(); view.lookAtFace(pen.face);
+  }
+  function stopPen() { pen.on = false; renderAll(); }
+  function clearFace() {
+    edit(v => { if (!v.dessins) return; delete v.dessins[pen.face]; if (!Object.keys(v.dessins).length) delete v.dessins; });
+  }
 
   // ---------- Colonne de gauche ----------
   const list = h('div', { class: 'at-list', 'data-testid': 'volumes' });
@@ -184,6 +229,17 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
   const saveBtn = h('button', { class: 'btn btn-primary btn-xl', type: 'button', onclick: () => void save() }, icon('bookmark_add'), editing ? 'Enregistrer le meuble' : 'Ajouter à Mes créations');
   function renderPanel() {
     const v = vol();
+    if (pen.on && !(v && canDraw(v))) pen.on = false;
+    view.pen = pen.on ? penHooks : null;
+    if (v && pen.on) {
+      const key = `pen|${v.id}|${pen.tool}`;
+      saveBtn.disabled = !st.doc.volumes.length;
+      if (key === panelKey) { binds.forEach(b => b.refresh()); return; }
+      panelKey = key; binds = [];
+      penPanel(v);
+      binds.forEach(x => x.refresh());
+      return;
+    }
     const key = v ? `${v.id}|${v.type}|${v.turned}|${v.style}|${v.poignee}|${v.fond}|${st.doc.volumes.map(x => x.id + x.name).join()}` : 'meuble';
     saveBtn.disabled = !st.doc.volumes.length;
     if (key === panelKey) { binds.forEach(b => b.refresh()); return; }
@@ -269,6 +325,13 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
           h('p', { class: 'p-help' }, 'La couleur teinte la matière : un bois « Noyer », un marbre « Noir », un métal « Laiton »… Verre ou plexiglas : le volume devient transparent.')),
         accentFor ? section(accentFor, h('div', { 'data-testid': 'accent' }, b(swatches(ACCENT_COLORS, () => vol()?.color2 ?? '#2E2D2B', c => edit(x => { x.color2 = c; }), 'sws8')),
           b(matierePicker(ACCENT_MATIERES, () => vol()?.matiere2 ?? 'metal', m => edit(x => { x.matiere2 = m; }), () => vol()?.color2 || '#2E2D2B', true)))) : null,
+        section('Dessin et texte', canDraw(v)
+          ? h('div', { class: 'p-sec' },
+            h('button', { class: 'btn btn-secondary', type: 'button', 'data-testid': 'pen-start', onclick: () => startPen() }, icon('draw'), 'Dessiner ou écrire sur ce volume'),
+            h('p', { class: 'p-help' }, dessinCount(v)
+              ? `${dessinCount(v)} trait${dessinCount(v) > 1 ? 's' : ''} ou texte${dessinCount(v) > 1 ? 's' : ''} sur ce volume.`
+              : 'Crayon, feutre, marqueur, craie, pinceau ou texte, sur la face de ton choix.'))
+          : h('p', { class: 'p-help' }, 'Le crayon marche sur les volumes à faces planes : boîte, boîte arrondie, plan, porte, tiroirs, étagère.')),
         h('div', { class: 'g2' }, button('Dupliquer', 'content_copy', 'btn-secondary', () => duplicate()), button('Supprimer', 'delete', 'btn-danger', () => remove())),
       ];
     } else {
@@ -290,6 +353,50 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
       h('div', { class: 'pn-b' }, ...body),
       h('div', { class: 'pn-f' }, saveBtn)));
     binds.forEach(x => x.refresh());
+  }
+  /** Panneau du crayon : face, outil, épaisseur ou texte, couleur. */
+  function penPanel(v: Volume) {
+    const b = <T extends Bound>(x: T) => { binds.push(x); return x.el; };
+    const faceLabel = (f: Face) => { const n = vol()?.dessins?.[f]?.length ?? 0; return FACES.find(x => x.value === f)!.label + (n ? ` · ${n}` : ''); };
+    const faces = choiceGrid(FACES, () => pen.face, f => { pen.face = f; renderAll(); view.lookAtFace(f); });
+    // Le nombre de dessins de chaque face suit les traits ajoutés.
+    binds.push({ el: faces.el, refresh: () => { faces.refresh(); [...faces.el.children].forEach((c, i) => { c.textContent = faceLabel(FACES[i].value); }); } });
+    const tools = choiceGrid<Crayon | 'texte'>([...CRAYONS, { value: 'texte', label: 'Texte' }], () => pen.tool, t => { pen.tool = t; renderAll(); });
+    tools.el.setAttribute('data-testid', 'pen-tools');
+    let toolBody: (Node | null)[];
+    if (pen.tool === 'texte') {
+      const input = h('input', { value: pen.texte, 'aria-label': 'Texte à écrire', maxLength: 40, placeholder: 'Ex. : SOLDES, Café, -20 %' });
+      input.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); });
+      input.addEventListener('input', () => { pen.texte = input.value; });
+      const fonts = choiceGrid(POLICES, () => pen.police, p => { pen.police = p; fonts.refresh(); });
+      [...fonts.el.children].forEach((c, i) => { (c as HTMLElement).style.fontFamily = POLICES[i].css; });
+      toolBody = [
+        h('label', { class: 'tf' }, 'Texte', input),
+        section('Police', b(fonts)),
+        section('Taille des lettres', b(segmented(TAILLES, () => pen.taille, t => { pen.taille = t; renderPanel(); }))),
+        b(toggle('Gras', 'format_paint', () => pen.gras, g => { pen.gras = g; renderPanel(); })),
+        h('p', { class: 'p-help' }, h('b', null, 'Puis clique sur la face'), ', là où tu veux le centre du texte.'),
+      ];
+    } else {
+      toolBody = [section(pen.tool === 'gomme' ? 'Taille de la gomme' : 'Épaisseur', b(segmented(EPAISSEURS, () => pen.size, s => { pen.size = s; renderPanel(); }))),
+        h('p', { class: 'p-help' }, pen.tool === 'gomme' ? 'Frotte sur la face pour effacer.' : h('span', null, h('b', null, 'Glisse sur la face'), ' entourée en orange pour dessiner.'))];
+    }
+    const body = [
+      h('p', { class: 'p-help' }, 'Clique sur une face du volume pour la choisir : la vue se place bien en face. Glisse le fond pour tourner autour.'),
+      section('Face', faces.el),
+      section('Outil', b(tools)),
+      ...toolBody,
+      pen.tool === 'gomme' ? null : section('Couleur', b(swatches(COLORS, () => pen.color, c => { pen.color = c; renderPanel(); }, 'sws8'))),
+      h('div', { class: 'g2' },
+        button('Effacer la face', 'ink_eraser', 'btn-danger', () => clearFace()),
+        h('button', { class: 'btn btn-primary', type: 'button', 'data-testid': 'pen-stop', onclick: () => stopPen() }, icon('check'), 'Terminer')),
+    ];
+    panelHost.replaceChildren(h('aside', { class: 'pn', 'data-testid': 'atelier-panel' },
+      h('div', { class: 'pn-h' }, h('div', { class: 'pn-ic' }, icon('draw')),
+        h('div', { class: 'pn-t' }, h('div', { class: 'pn-t1' }, v.name), h('div', { class: 'pn-t2' }, 'Crayon et texte')),
+        h('button', { class: 'btn btn-ghost btn-icon', type: 'button', title: 'Terminer le dessin', onclick: () => stopPen() }, icon('close'))),
+      h('div', { class: 'pn-b' }, ...body),
+      h('div', { class: 'pn-f' }, saveBtn)));
   }
   /** Pastilles de couleur ; un modèle importé peut garder ses couleurs d'origine (couleur vide). */
   function colorPicker(v: Volume): HTMLElement {
@@ -427,6 +534,8 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
     }
     cleanup(); opts.back();
   };
+  const hintMove = h('div', { class: 'pill' }, icon('open_with'), 'Glisser un volume : le déplacer (Maj : 1 cm)');
+  const hintPen = h('div', { class: 'pill' }, icon('draw'), 'Glisser sur la face orange : dessiner');
   const el = h('div', { class: 'ed at', 'data-testid': 'atelier' },
     h('header', { class: 'tb' },
       h('div', { class: 'tb-l' },
@@ -445,12 +554,14 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
           h('button', { type: 'button', title: 'Zoom arrière', onclick: () => view.zoom(1.2) }, icon('remove')),
           h('button', { type: 'button', title: 'Recentrer', onclick: () => view.frame() }, icon('center_focus_strong')),
           h('button', { type: 'button', title: 'Zoom avant', onclick: () => view.zoom(1 / 1.2) }, icon('add'))),
-        h('div', { class: 'vp-hints' }, h('div', { class: 'pill' }, icon('open_with'), 'Glisser un volume : le déplacer (Maj : 1 cm)'), h('div', { class: 'pill' }, icon('mouse'), 'Glisser le fond : tourner'))),
+        h('div', { class: 'vp-hints' }, hintMove, hintPen, h('div', { class: 'pill' }, icon('mouse'), 'Glisser le fond : tourner'))),
       panelHost));
 
   function renderAll() {
     if (sel && !vol()) sel = null;
     renderList(); renderPanel(); view.sync();
+    hintMove.hidden = pen.on; hintPen.hidden = !pen.on;
+    hintPen.lastChild!.textContent = pen.tool === 'texte' ? 'Cliquer sur la face orange : écrire' : pen.tool === 'gomme' ? 'Frotter sur la face orange : effacer' : 'Glisser sur la face orange : dessiner';
     const s = totalSize(st.doc.volumes);
     total.textContent = st.doc.volumes.length ? `Total : ${cmStr(s.w)} × ${cmStr(s.d)} × ${cmStr(s.h)} cm` : 'Aucun volume';
     if (document.activeElement !== nameTop) nameTop.value = st.doc.name;
@@ -474,6 +585,8 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
     const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     if (ctrl && k === 'z' && !e.shiftKey) { e.preventDefault(); st.undo(); }
     else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); st.redo(); }
+    else if (pen.on && e.key === 'Escape') stopPen();
+    else if (pen.on && (e.key === 'Delete' || e.key === 'Backspace')) e.preventDefault(); // le crayon ne supprime pas le volume
     else if (ctrl && k === 'd') { e.preventDefault(); duplicate(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); }
     else if (e.key === 'Escape') { sel = null; renderAll(); }
@@ -519,6 +632,36 @@ class AtelierView {
   private ro: ResizeObserver;
   /** Pas d'aimantation pour glisser les volumes (m). */
   step = 0.05;
+  /** Crayon actif : glisser sur la face choisie dessine au lieu de déplacer le volume. */
+  private penHooks: PenHooks | null = null;
+  set pen(p: PenHooks | null) {
+    if (!!p === !!this.penHooks) { this.penHooks = p; return; }
+    this.penHooks = p;
+    // Avec le crayon, on peut passer sous le meuble pour dessiner sur une face du dessous.
+    this.controls.maxPolarAngle = p ? Math.PI - 0.01 : Math.PI * 0.495;
+    this.controls.update(); this.dirty = true;
+  }
+  get pen() { return this.penHooks; }
+  /** Objet 3D du volume choisi (repère centré sur son encombrement). */
+  private selObject() {
+    const id = this.selected();
+    return this.group.children.find(o => o.userData.volume === id);
+  }
+  /** Place la caméra bien en face d'une face du volume choisi. */
+  lookAtFace(face: Face) {
+    const v = this.st.doc.volumes.find(x => x.id === this.selected()), obj = this.selObject();
+    if (!v || !obj) return;
+    obj.updateMatrixWorld(true);
+    const { bw, bh, bd } = volumeBox(v), f = faceFrame(face, bw, bh, bd);
+    const c = obj.localToWorld(f.c.clone()), n = f.n.clone().transformDirection(obj.matrixWorld);
+    const fit = Math.max(f.h, f.w / Math.max(this.camera.aspect, 0.3)) * 1.35 / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    const dist = Math.max(fit, 0.5);
+    // Une face du dessus ou du dessous : léger décalage vers l'avant, pour que le haut de l'écran soit l'arrière (ou l'avant).
+    const nudge = Math.abs(n.y) > 0.99 ? new THREE.Vector3(0, 0, 0.002 * dist) : new THREE.Vector3();
+    this.controls.target.copy(c);
+    this.camera.position.copy(c).addScaledVector(n, dist).add(nudge);
+    this.controls.update(); this.dirty = true;
+  }
 
   constructor(private st: Store<Creation>, private selected: () => string | null, private select: (id: string | null) => void) {
     const r = this.renderer;
@@ -574,7 +717,16 @@ class AtelierView {
     if (g.children.length) this.group.add(...g.children);
     this.selBox.clear();
     const v = this.st.doc.volumes.find(x => x.id === this.selected());
-    if (v && !v.hidden) {
+    const obj = this.selObject();
+    if (v && obj && this.penHooks) {
+      // Crayon : la face choisie est entourée en orange.
+      const { bw, bh, bd } = volumeBox(v), f = faceFrame(this.penHooks.pen.face, bw, bh, bd);
+      const corner = (a: number, b: number) => f.c.clone().addScaledVector(f.u, a * f.w / 2).addScaledVector(f.v, b * f.h / 2);
+      const loop = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]),
+        new THREE.LineBasicMaterial({ color: '#BF4E36', depthTest: false, transparent: true }));
+      loop.renderOrder = 10; loop.raycast = () => {};
+      obj.add(loop);
+    } else if (v && !v.hidden) {
       const mesh = this.group.children.find(m => m.userData.volume === v.id) as THREE.Mesh | undefined;
       if (mesh) {
         const { bw, bd, bh } = volumeBox(v);
@@ -598,9 +750,51 @@ class AtelierView {
       this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
       return this.ray;
     };
+    // Crayon : trait en cours (volume, face, repère de la face dans le volume).
+    let stroke: { id: string; face: Face; f: FaceFrame; obj: THREE.Object3D; last: [number, number]; min: number } | null = null;
+    /** Point de la face (m, depuis son centre) sous le pointeur, ou null si le rayon passe à côté ou par derrière. */
+    const facePoint = (e: PointerEvent, obj: THREE.Object3D, f: FaceFrame, strict: boolean): [number, number] | null => {
+      obj.updateMatrixWorld(true);
+      const ray = rayAt(e).ray.clone().applyMatrix4(obj.matrixWorld.clone().invert());
+      if (strict && ray.direction.dot(f.n) >= 0) return null;
+      const p = ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(f.n, f.c), new THREE.Vector3());
+      if (!p) return null;
+      p.sub(f.c);
+      const x = p.dot(f.u), y = p.dot(f.v);
+      if (strict && (Math.abs(x) > f.w / 2 + 0.005 || Math.abs(y) > f.h / 2 + 0.005)) return null;
+      return [r3(x), r3(y)];
+    };
+    /** Clic avec le crayon : dessiner, écrire, ou choisir une face. Renvoie vrai si le clic est pris. */
+    const penDown = (e: PointerEvent, P: PenHooks) => {
+      const v = this.st.doc.volumes.find(x => x.id === this.selected()), obj = this.selObject();
+      if (v && obj) {
+        const { bw, bh, bd } = volumeBox(v), face = P.pen.face, f = faceFrame(face, bw, bh, bd);
+        const at = facePoint(e, obj, f, true);
+        if (at) {
+          if (P.pen.tool === 'texte') { P.placeText(at[0], at[1]); return true; }
+          const { tool, color, size } = P.pen;
+          this.st.begin();
+          this.st.live(doc => { const x = doc.volumes.find(q => q.id === v.id)!; ((x.dessins ??= {})[face] ??= []).push({ k: 'trait', outil: tool, c: color, e: size, p: [...at] }); });
+          stroke = { id: v.id, face, f, obj, last: at, min: Math.max(0.002, size * 0.25) };
+          return true;
+        }
+      }
+      // Ailleurs sur un volume : choisir la face touchée (sur ce volume ou un autre).
+      const hit = rayAt(e).intersectObjects(this.group.children, true).find(h => h.object.userData.volume);
+      if (!hit) return false;
+      const id = hit.object.userData.volume as string, top = this.group.children.find(o => o.userData.volume === id), hv = this.st.doc.volumes.find(x => x.id === id);
+      if (!top || !hv) return false;
+      const { bw, bh, bd } = volumeBox(hv);
+      P.pick(id, nearestFace(top.worldToLocal(hit.point.clone()), bw, bh, bd));
+      return true;
+    };
     this.el.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
       down = { x: e.clientX, y: e.clientY };
+      if (this.penHooks) {
+        if (penDown(e, this.penHooks)) { down = null; this.controls.enabled = false; cv.setPointerCapture(e.pointerId); }
+        return;
+      }
       const hit = rayAt(e).intersectObjects(this.group.children, true)[0];
       if (!hit) return;
       const id = hit.object.userData.volume as string;
@@ -612,6 +806,13 @@ class AtelierView {
       this.controls.enabled = false; this.st.begin(); cv.setPointerCapture(e.pointerId);
     }, { capture: true });
     this.el.addEventListener('pointermove', e => {
+      if (stroke) {
+        const s = stroke, at = facePoint(e, s.obj, s.f, false);
+        if (!at || Math.hypot(at[0] - s.last[0], at[1] - s.last[1]) < s.min) return;
+        s.last = at;
+        this.st.live(doc => { const l = doc.volumes.find(q => q.id === s.id)?.dessins?.[s.face]; const d = l?.[l.length - 1]; if (d?.k === 'trait') d.p.push(...at); });
+        return;
+      }
       if (!drag) return;
       const p = rayAt(e).ray.intersectPlane(drag.plane, new THREE.Vector3()); if (!p) return;
       const step = e.shiftKey ? 0.01 : this.step, d = drag;
@@ -619,8 +820,9 @@ class AtelierView {
       this.st.live(doc => { const v = doc.volumes.find(x => x.id === d.id); if (v) { v.x = r3(nx); v.y = r3(ny); } });
     });
     const up = (e: PointerEvent) => {
-      if (drag) { this.st.end(); drag = null; }
-      else if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.select(null);
+      if (stroke) { this.st.end(); stroke = null; }
+      else if (drag) { this.st.end(); drag = null; }
+      else if (down && !this.penHooks && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.select(null);
       down = null; this.controls.enabled = true;
     };
     this.el.addEventListener('pointerup', up);
