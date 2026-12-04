@@ -177,12 +177,13 @@ export interface Volume {
   hidden?: boolean;
   /** Modèle importé (Tinkercad) : w, d, h = taille voulue ; color vide = couleurs d'origine. */
   mesh?: ImportedMesh;
-  /** Dessins et textes de l'élève, face par face (volumes à faces planes seulement). */
+  /** Dessins, textes et images de l'élève, face par face (volumes à faces planes, cylindre et tube). */
   dessins?: Partial<Record<Face, Dessin[]>>;
 }
 
-/** Face d'un volume, vue de l'extérieur (le devant regarde l'avant du meuble). */
-export type Face = 'devant' | 'derriere' | 'gauche' | 'droite' | 'dessus' | 'dessous';
+/** Face d'un volume, vue de l'extérieur (le devant regarde l'avant du meuble). « Tour » : le côté arrondi
+    d'un cylindre ou d'un tube, déroulé comme une étiquette (son milieu est devant). */
+export type Face = 'devant' | 'derriere' | 'gauche' | 'droite' | 'dessus' | 'dessous' | 'tour';
 /** Style de crayon ; la gomme efface les traits déjà faits sur la face. */
 export type Crayon = 'crayon' | 'feutre' | 'marqueur' | 'craie' | 'pinceau' | 'gomme';
 export type Police = 'arrondie' | 'classique' | 'manuscrite' | 'affiche' | 'machine';
@@ -190,7 +191,9 @@ export type Police = 'arrondie' | 'classique' | 'manuscrite' | 'affiche' | 'mach
     x vers la droite et y vers le haut quand on la regarde de face. */
 export type Dessin =
   | { k: 'trait'; outil: Crayon; c: string; /** épaisseur (m) */ e: number; /** points x0, y0, x1, y1… */ p: number[] }
-  | { k: 'texte'; t: string; c: string; police: Police; /** hauteur des lettres (m) */ e: number; x: number; y: number; gras?: boolean };
+  | { k: 'texte'; t: string; c: string; police: Police; /** hauteur des lettres (m) */ e: number; x: number; y: number; gras?: boolean }
+  /** Image collée (PNG ou JPG réduit à 1024 px, gardé dans la création) : centre x, y, largeur w, hauteur h (m), rotation (degrés, sens horaire). */
+  | { k: 'image'; id: string; name: string; data: string; x: number; y: number; w: number; h: number; rot?: number };
 
 /** Maillage importé d'un fichier OBJ, en mètres, dans les axes 3D (x largeur, y hauteur, z profondeur).
     Les positions sont quantifiées sur 16 bits et encodées en base64 pour garder le fichier projet léger. */

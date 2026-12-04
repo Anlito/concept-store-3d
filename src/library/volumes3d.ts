@@ -5,7 +5,7 @@ import { meshParts } from './objImport';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { isTransparent, matiereMaterial, projectUV } from './matieres';
 import { ACCENT_DEFAUT, elementParts } from './elements3d';
-import { addDessins } from './dessins3d';
+import { addDessins, seg } from './dessins3d';
 export { MATIERES } from './matieres';
 
 /* Volumes de l'atelier : valeurs par défaut, encombrement, et construction en 3D.
@@ -165,7 +165,6 @@ export function totalSize(vols: Volume[]) {
   return { w: s.x, d: s.z, h: s.y };
 }
 
-const seg = (diam: number) => Math.max(16, Math.min(48, Math.round(diam * 120)));
 /** Recentre une géométrie sur son encombrement (le placement se fait ensuite par le coin). */
 function centerGeometry(g: THREE.BufferGeometry) {
   g.computeBoundingBox();

@@ -331,7 +331,7 @@ test('crayon : dessiner et écrire sur les faces d’un volume, gardé dans la b
   const panel = page.getByTestId('atelier-panel');
   await setField(page, 'Longueur', 100); await setField(page, 'Hauteur', 80);
   await page.getByTestId('pen-start').click();
-  await expect(panel).toContainText('Crayon et texte');
+  await expect(panel).toContainText('Crayon, texte et image');
   // La vue est face au devant : un trait au feutre rouge glissé au milieu de l'écran
   const box = (await page.locator('.vp-3d canvas').boundingBox())!;
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
@@ -357,7 +357,7 @@ test('crayon : dessiner et écrire sur les faces d’un volume, gardé dans la b
   await page.mouse.move(cx - 40, cy - 20); await page.mouse.down(); await page.mouse.move(cx + 40, cy + 20, { steps: 6 }); await page.mouse.up();
   await expect(panel.getByRole('button', { name: 'Dessus · 1' })).toBeVisible();
   await page.getByTestId('pen-stop').click();
-  await expect(panel).toContainText('3 traits ou textes sur ce volume');
+  await expect(panel).toContainText('3 traits, textes ou images sur ce volume');
   await expect(page.locator('.at-total')).toHaveText('Total : 100 × 40 × 80 cm'); // le dessin ne change pas la taille du meuble
   await page.getByRole('button', { name: 'Ajouter à Mes créations' }).click();
   const v = (await doc(page)).creations.at(-1).volumes[0];
@@ -374,4 +374,68 @@ test('crayon : dessiner et écrire sur les faces d’un volume, gardé dans la b
     (window as any).cs3d.editor.view3d.scene.getObjectByName('objets').traverse((c: any) => { if (c.isMesh && c.userData.dessin && !c.castShadow && c.material.map) n++; });
     return n;
   })).toBe(2);
+});
+
+test('image : coller une photo sur le tour et le dessus d’un cylindre, et sur une boîte, gardée dans la boutique', async ({ page }) => {
+  await openSample(page);
+  await page.getByTestId('library').getByRole('button', { name: 'Créer un meuble' }).click();
+  await page.getByRole('button', { name: 'Ajouter : Cylindre', exact: true }).click();
+  const panel = page.getByTestId('atelier-panel');
+  await setField(page, 'Diamètre', 60); await setField(page, 'Hauteur', 90);
+  await page.getByTestId('image-start').click();
+  await expect(panel).toContainText('Crayon, texte et image');
+  // Un cylindre se décore sur le tour, le dessus et le dessous
+  for (const f of ['Tour', 'Dessus', 'Dessous']) await expect(panel.getByRole('button', { name: f, exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Devant', exact: true })).toHaveCount(0);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByTestId('pen-import').click();
+  await (await chooser).setFiles('tests/fixtures/soldes.png');
+  await expect(page.getByTestId('pen-images').locator('.at-img.on')).toHaveCount(1);
+  // La vue est face au devant du tour : un clic au milieu colle l'image
+  const box = (await page.locator('.vp-3d canvas').boundingBox())!;
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await page.mouse.click(cx, cy);
+  await expect(panel.getByRole('button', { name: 'Tour · 1' })).toBeVisible();
+  await expect(panel).toContainText('Image collée : soldes.png');
+  // Glisser l'image la déplace (une seule étape d'annulation)
+  await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 60, cy, { steps: 5 }); await page.mouse.up();
+  // Tout le tour, comme une étiquette
+  await panel.getByRole('button', { name: 'Tout le tour' }).click();
+  // Le dessus : la même image, plus petite
+  await panel.getByRole('button', { name: 'Dessus', exact: true }).click();
+  await page.mouse.click(cx, cy);
+  await expect(panel.getByRole('button', { name: 'Dessus · 1' })).toBeVisible();
+  await setField(page, 'Largeur', 30);
+  await setField(page, 'Tourner', 90);
+  await page.getByTestId('pen-stop').click();
+  await expect(page.locator('.at-total')).toHaveText('Total : 60 × 60 × 90 cm'); // l'image ne change pas la taille du meuble
+  // Une boîte à côté : l'image déjà importée est proposée
+  await page.getByRole('button', { name: 'Ajouter : Boîte', exact: true }).click();
+  await page.getByTestId('image-start').click();
+  await page.getByTestId('pen-images').getByRole('button', { name: 'Image soldes.png' }).click();
+  await expect(page.getByTestId('pen-images').locator('.at-img.on')).toHaveCount(1);
+  await page.mouse.click(cx, cy);
+  await expect(panel.getByRole('button', { name: 'Devant · 1' })).toBeVisible();
+  await panel.getByRole('button', { name: 'Retirer cette image' }).click();
+  await expect(panel.getByRole('button', { name: 'Devant', exact: true })).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(panel.getByRole('button', { name: 'Devant · 1' })).toBeVisible();
+  await page.getByTestId('pen-stop').click();
+  await page.getByRole('button', { name: 'Ajouter à Mes créations' }).click();
+  const [cyl, boite] = (await doc(page)).creations.at(-1).volumes;
+  const tour = cyl.dessins.tour[0], dessus = cyl.dessins.dessus[0];
+  expect(tour).toMatchObject({ k: 'image', name: 'soldes.png', x: 0, y: 0 });
+  expect(tour.w).toBeCloseTo(Math.PI * 0.6, 2); // tout le tour
+  expect(tour.h / tour.w).toBeCloseTo(400 / 1200, 2);
+  expect(tour.data).toMatch(/^data:image\/png;base64,/); // transparence gardée
+  expect(dessus).toMatchObject({ w: 0.3, rot: 90 });
+  expect(boite.dessins.devant[0].k).toBe('image');
+  // Posé dans la boutique : trois calques peints (tour, dessus, devant de la boîte)
+  await page.locator('.fc', { hasText: 'Mon meuble' }).first().dblclick();
+  await page.getByRole('button', { name: 'Vue 3D' }).click();
+  await expect.poll(() => page.evaluate(() => {
+    let n = 0;
+    (window as any).cs3d.editor.view3d.scene.getObjectByName('objets').traverse((c: any) => { if (c.isMesh && c.userData.dessin && c.material.map) n++; });
+    return n;
+  })).toBe(3);
 });

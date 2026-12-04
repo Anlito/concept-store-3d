@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Ctx } from './state';
-import type { Crayon, Creation, Face, Matiere, Poignee, Police, Volume, VolumeType } from '../model/types';
-import { CRAYONS, FACES, POLICES, type FaceFrame, canDraw, dessinCount, faceFrame, nearestFace } from '../library/dessins3d';
+import type { Crayon, Creation, Dessin, Face, Matiere, Poignee, Police, Volume, VolumeType } from '../model/types';
+import { CRAYONS, POLICES, type Surface, canDraw, dessinCount, faceAt, facesOf, onDessinImage, outline, rememberImage, surface, surfacePoint, turnDessins } from '../library/dessins3d';
+import { MAX_IMAGE_MB, readImageFile, shrinkDataUrl } from '../library/images';
 import { Store } from '../model/store';
 import { uid } from '../model/geometry';
 import { h, icon } from '../ui/dom';
@@ -86,9 +87,15 @@ const cmStr = (m: number) => String(Math.round(m * 100));
 
 /** Réglages du crayon (gardés d'un volume à l'autre pendant la séance). */
 interface Pen {
-  on: boolean; face: Face; tool: Crayon | 'texte'; color: string; size: number;
+  on: boolean; face: Face; tool: Crayon | 'texte' | 'image'; color: string; size: number;
   texte: string; police: Police; taille: number; gras: boolean;
+  /** Image à coller (déjà réduite à 1024 px) et image collée choisie sur la face (à régler ou déplacer). */
+  img: PenImage | null; imgSel: string | null;
 }
+interface PenImage { name: string; data: string; w: number; h: number; el: HTMLImageElement; /** image d'origine (avant réduction) */ src: string }
+type ImageItem = Extract<Dessin, { k: 'image' }>;
+/** Les images collées sur un meuble sont réduites à 1024 px (fichier projet léger, faces nettes). */
+const IMG_PX = 1024;
 const EPAISSEURS = [{ value: 0.004, label: 'Fin' }, { value: 0.01, label: 'Moyen' }, { value: 0.025, label: 'Épais' }, { value: 0.06, label: 'Très épais' }];
 const TAILLES = [{ value: 0.03, label: 'Petit' }, { value: 0.06, label: 'Moyen' }, { value: 0.12, label: 'Grand' }, { value: 0.2, label: 'Très grand' }];
 /** Ce dont la vue 3D a besoin pour dessiner. */
@@ -98,6 +105,9 @@ interface PenHooks {
   pick(id: string, face: Face): void;
   /** Texte posé à cet endroit de la face. */
   placeText(x: number, y: number): void;
+  /** Image collée à cet endroit de la face (renvoie son identifiant), ou image collée choisie. */
+  placeImage(x: number, y: number, s: Surface): string | null;
+  selectImage(id: string): void;
 }
 
 /** Grille de choix (variante d'un élément, type de poignée). */
@@ -149,31 +159,82 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
   const view = new AtelierView(st, () => sel, id => { sel = id; renderAll(); });
 
   // ---------- Crayon : dessiner et écrire sur les faces ----------
-  const pen: Pen = { on: false, face: 'devant', tool: 'feutre', color: '#2E2D2B', size: 0.01, texte: '', police: 'arrondie', taille: 0.06, gras: false };
+  const pen: Pen = { on: false, face: 'devant', tool: 'feutre', color: '#2E2D2B', size: 0.01, texte: '', police: 'arrondie', taille: 0.06, gras: false, img: null, imgSel: null };
   const penHooks: PenHooks = {
     pen,
     pick: (id, face) => {
       const changed = id !== sel;
-      sel = id; pen.face = face;
-      if (changed && !canDraw(vol()!)) { stopPen(); toast('Le crayon marche sur les volumes à faces planes : boîte, plan, porte, tiroirs, étagère…', undefined, 'warning'); return; }
+      sel = id; pen.face = face; pen.imgSel = null;
+      if (changed && !canDraw(vol()!)) { stopPen(); toast(CANT_DRAW, undefined, 'warning'); return; }
       renderAll(); view.lookAtFace(face);
     },
+    placeImage: (x, y, s) => {
+      const im = pen.img;
+      if (!im) { toast('Choisis d’abord une image dans le panneau de droite (ou importe-la).', undefined, 'warning'); return null; }
+      // Taille de départ : bien visible sur la partie de la face vue de devant.
+      const ratio = im.h / im.w;
+      const vw = s.kind === 'tour' && !s.lying ? Math.min(s.w, 2 * s.r) : s.w, vh = s.kind === 'tour' && s.lying ? Math.min(s.h, 2 * s.r) : s.h;
+      const w = r3(Math.max(0.02, Math.min(vw * 0.7, (vh * 0.7) / ratio)));
+      const id = uid();
+      rememberImage(id, im.el);
+      edit(v => { ((v.dessins ??= {})[pen.face] ??= []).push({ k: 'image', id, name: im.name, data: im.data, x: r3(x), y: r3(y), w, h: r3(w * ratio) }); });
+      pen.imgSel = id; renderAll();
+      return id;
+    },
+    selectImage: id => { pen.imgSel = id; renderAll(); },
     placeText: (x, y) => {
       const t = pen.texte.trim();
       if (!t) { toast('Écris d’abord ton texte dans le panneau de droite.', undefined, 'warning'); return; }
       edit(v => { const l = ((v.dessins ??= {})[pen.face] ??= []); l.push({ k: 'texte', t, c: pen.color, police: pen.police, e: pen.taille, x: r3(x), y: r3(y), ...(pen.gras ? { gras: true } : {}) }); });
     },
   };
-  function startPen(face?: Face) {
+  function startPen(face?: Face, tool?: Pen['tool']) {
     const v = vol(); if (!v || !canDraw(v)) return;
-    pen.on = true;
+    pen.on = true; pen.imgSel = null;
+    if (tool) pen.tool = tool;
+    const faces = facesOf(v);
     if (face) pen.face = face;
-    else if (!v.dessins?.[pen.face]?.length) pen.face = (FACES.find(f => v.dessins?.[f.value]?.length)?.value) ?? 'devant';
+    else if (!v.dessins?.[pen.face]?.length || !faces.some(f => f.value === pen.face)) pen.face = (faces.find(f => v.dessins?.[f.value]?.length) ?? faces[0]).value;
     renderAll(); view.lookAtFace(pen.face);
   }
-  function stopPen() { pen.on = false; renderAll(); }
+  function stopPen() { pen.on = false; pen.imgSel = null; renderAll(); }
   function clearFace() {
     edit(v => { if (!v.dessins) return; delete v.dessins[pen.face]; if (!Object.keys(v.dessins).length) delete v.dessins; });
+    pen.imgSel = null;
+  }
+  /** Image collée choisie (sur la face en cours). */
+  const selImage = () => vol()?.dessins?.[pen.face]?.find((d): d is ImageItem => d.k === 'image' && d.id === pen.imgSel) ?? null;
+  const editImage = (fn: (d: ImageItem) => void) => edit(v => { const d = v.dessins?.[pen.face]?.find(x => x.k === 'image' && x.id === pen.imgSel); if (d?.k === 'image') fn(d); });
+  /** Images proposées : celles déjà importées dans la boutique, celles déjà collées sur ce meuble, celles importées ici. */
+  const sessionImages: { name: string; data: string }[] = [];
+  function imageChoices() {
+    const out: { name: string; data: string }[] = [], seen = new Set<string>();
+    const add = (name: string, data: string) => { if (!seen.has(data)) { seen.add(data); out.push({ name, data }); } };
+    for (const x of sessionImages) add(x.name, x.data);
+    for (const v of st.doc.volumes) for (const l of Object.values(v.dessins ?? {})) for (const d of l ?? []) if (d.k === 'image') add(d.name, d.data);
+    for (const a of ctx.store.doc.assets) add(a.name, a.data);
+    return out;
+  }
+  async function useImage(name: string, data: string) {
+    try {
+      const r = await shrinkDataUrl(data, IMG_PX);
+      const el = new Image(); el.src = r.data; await el.decode();
+      pen.img = { name, data: r.data, w: r.w, h: r.h, el, src: data };
+      renderPanel();
+    } catch { toast('Cette image est illisible.', undefined, 'warning'); }
+  }
+  function importImage() {
+    const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,.png,.jpg,.jpeg', style: { display: 'none' } });
+    input.addEventListener('change', async () => {
+      const f = input.files?.[0]; input.remove(); if (!f) return;
+      try {
+        const r = await readImageFile(f, IMG_PX);
+        sessionImages.unshift({ name: r.asset.name, data: r.asset.data });
+        await useImage(r.asset.name, r.asset.data);
+        toast(`« ${r.asset.name} » est prête : clique sur la face pour la coller.`);
+      } catch (e) { toast((e as Error).message, undefined, 'warning'); }
+    });
+    document.body.appendChild(input); input.click();
   }
 
   // ---------- Colonne de gauche ----------
@@ -230,9 +291,11 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
   function renderPanel() {
     const v = vol();
     if (pen.on && !(v && canDraw(v))) pen.on = false;
+    if (v && pen.on && !facesOf(v).some(f => f.value === pen.face)) pen.face = facesOf(v)[0].value;
+    if (pen.imgSel && !selImage()) pen.imgSel = null;
     view.pen = pen.on ? penHooks : null;
     if (v && pen.on) {
-      const key = `pen|${v.id}|${pen.tool}`;
+      const key = `pen|${v.id}|${v.type}|${v.turned}|${pen.tool}|${pen.face}|${pen.imgSel}|${pen.img?.data.length}|${pen.tool === 'image' ? imageChoices().length : ''}`;
       saveBtn.disabled = !st.doc.volumes.length;
       if (key === panelKey) { binds.forEach(b => b.refresh()); return; }
       panelKey = key; binds = [];
@@ -282,7 +345,7 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
       const nameIn = h('input', { value: v.name, 'aria-label': 'Nom du volume', maxLength: 40 });
       nameIn.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') nameIn.blur(); });
       nameIn.addEventListener('change', () => edit(x => { x.name = nameIn.value.trim() || x.name; }));
-      const turn = v.type === 'cylindre' || v.type === 'tube' || v.type === 'demirond' ? toggle('Couché', 'rotate_right', () => !!vol()?.turned, val => edit(x => { x.turned = val; }))
+      const turn = v.type === 'cylindre' || v.type === 'tube' || v.type === 'demirond' ? toggle('Couché', 'rotate_right', () => !!vol()?.turned, val => edit(x => { if (x.turned !== val) turnDessins(x); x.turned = val; }))
         : v.type === 'plan' ? toggle('Debout', 'rotate_right', () => !!vol()?.turned, val => edit(x => { x.turned = val; }))
         : v.type === 'prisme' ? toggle('En coin (triangle droit)', 'rotate_right', () => !!vol()?.turned, val => edit(x => { x.turned = val; }))
         : v.type === 'demiboule' ? toggle('À l’envers (côté plat en haut)', 'swap_vert', () => !!vol()?.turned, val => edit(x => { x.turned = val; }))
@@ -325,13 +388,15 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
           h('p', { class: 'p-help' }, 'La couleur teinte la matière : un bois « Noyer », un marbre « Noir », un métal « Laiton »… Verre ou plexiglas : le volume devient transparent.')),
         accentFor ? section(accentFor, h('div', { 'data-testid': 'accent' }, b(swatches(ACCENT_COLORS, () => vol()?.color2 ?? '#2E2D2B', c => edit(x => { x.color2 = c; }), 'sws8')),
           b(matierePicker(ACCENT_MATIERES, () => vol()?.matiere2 ?? 'metal', m => edit(x => { x.matiere2 = m; }), () => vol()?.color2 || '#2E2D2B', true)))) : null,
-        section('Dessin et texte', canDraw(v)
+        section('Dessin, texte et image', canDraw(v)
           ? h('div', { class: 'p-sec' },
-            h('button', { class: 'btn btn-secondary', type: 'button', 'data-testid': 'pen-start', onclick: () => startPen() }, icon('draw'), 'Dessiner ou écrire sur ce volume'),
+            h('div', { class: 'g2' },
+              h('button', { class: 'btn btn-secondary', type: 'button', 'data-testid': 'pen-start', onclick: () => startPen() }, icon('draw'), 'Dessiner, écrire'),
+              h('button', { class: 'btn btn-secondary', type: 'button', 'data-testid': 'image-start', onclick: () => startPen(undefined, 'image') }, icon('add_photo_alternate'), 'Coller une image')),
             h('p', { class: 'p-help' }, dessinCount(v)
-              ? `${dessinCount(v)} trait${dessinCount(v) > 1 ? 's' : ''} ou texte${dessinCount(v) > 1 ? 's' : ''} sur ce volume.`
-              : 'Crayon, feutre, marqueur, craie, pinceau ou texte, sur la face de ton choix.'))
-          : h('p', { class: 'p-help' }, 'Le crayon marche sur les volumes à faces planes : boîte, boîte arrondie, plan, porte, tiroirs, étagère.')),
+              ? `${dessinCount(v)} trait${dessinCount(v) > 1 ? 's' : ''}, texte${dessinCount(v) > 1 ? 's' : ''} ou image${dessinCount(v) > 1 ? 's' : ''} sur ce volume.`
+              : v.type === 'cylindre' || v.type === 'tube' ? 'Crayon, texte ou image (PNG, JPG), sur le dessus, le dessous ou tout autour.' : 'Crayon, feutre, marqueur, craie, pinceau, texte ou image (PNG, JPG), sur la face de ton choix.'))
+          : h('p', { class: 'p-help' }, CANT_DRAW)),
         h('div', { class: 'g2' }, button('Dupliquer', 'content_copy', 'btn-secondary', () => duplicate()), button('Supprimer', 'delete', 'btn-danger', () => remove())),
       ];
     } else {
@@ -357,11 +422,12 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
   /** Panneau du crayon : face, outil, épaisseur ou texte, couleur. */
   function penPanel(v: Volume) {
     const b = <T extends Bound>(x: T) => { binds.push(x); return x.el; };
+    const FACES = facesOf(v);
     const faceLabel = (f: Face) => { const n = vol()?.dessins?.[f]?.length ?? 0; return FACES.find(x => x.value === f)!.label + (n ? ` · ${n}` : ''); };
-    const faces = choiceGrid(FACES, () => pen.face, f => { pen.face = f; renderAll(); view.lookAtFace(f); });
+    const faces = choiceGrid(FACES, () => pen.face, f => { pen.face = f; pen.imgSel = null; renderAll(); view.lookAtFace(f); });
     // Le nombre de dessins de chaque face suit les traits ajoutés.
     binds.push({ el: faces.el, refresh: () => { faces.refresh(); [...faces.el.children].forEach((c, i) => { c.textContent = faceLabel(FACES[i].value); }); } });
-    const tools = choiceGrid<Crayon | 'texte'>([...CRAYONS, { value: 'texte', label: 'Texte' }], () => pen.tool, t => { pen.tool = t; renderAll(); });
+    const tools = choiceGrid<Pen['tool']>([...CRAYONS, { value: 'texte', label: 'Texte' }, { value: 'image', label: 'Image' }], () => pen.tool, t => { pen.tool = t; renderAll(); });
     tools.el.setAttribute('data-testid', 'pen-tools');
     let toolBody: (Node | null)[];
     if (pen.tool === 'texte') {
@@ -377,27 +443,66 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
         b(toggle('Gras', 'format_paint', () => pen.gras, g => { pen.gras = g; renderPanel(); })),
         h('p', { class: 'p-help' }, h('b', null, 'Puis clique sur la face'), ', là où tu veux le centre du texte.'),
       ];
+    } else if (pen.tool === 'image') {
+      toolBody = imageBody(v, b);
     } else {
       toolBody = [section(pen.tool === 'gomme' ? 'Taille de la gomme' : 'Épaisseur', b(segmented(EPAISSEURS, () => pen.size, s => { pen.size = s; renderPanel(); }))),
         h('p', { class: 'p-help' }, pen.tool === 'gomme' ? 'Frotte sur la face pour effacer.' : h('span', null, h('b', null, 'Glisse sur la face'), ' entourée en orange pour dessiner.'))];
     }
     const body = [
-      h('p', { class: 'p-help' }, 'Clique sur une face du volume pour la choisir : la vue se place bien en face. Glisse le fond pour tourner autour.'),
+      h('p', { class: 'p-help' }, FACES.length === 1 ? 'Le tour du tube se décore comme une étiquette. Glisse le fond pour tourner autour.'
+        : 'Clique sur une face du volume pour la choisir : la vue se place bien en face. Glisse le fond pour tourner autour.'),
+      pen.face === 'tour' ? h('p', { class: 'p-help' }, 'Le tour est déroulé comme l’étiquette d’une boîte de conserve : ce qui dépasse d’un côté revient de l’autre, derrière.') : null,
       section('Face', faces.el),
       section('Outil', b(tools)),
       ...toolBody,
-      pen.tool === 'gomme' ? null : section('Couleur', b(swatches(COLORS, () => pen.color, c => { pen.color = c; renderPanel(); }, 'sws8'))),
+      pen.tool === 'gomme' || pen.tool === 'image' ? null : section('Couleur', b(swatches(COLORS, () => pen.color, c => { pen.color = c; renderPanel(); }, 'sws8'))),
       h('div', { class: 'g2' },
         button('Effacer la face', 'ink_eraser', 'btn-danger', () => clearFace()),
         h('button', { class: 'btn btn-primary', type: 'button', 'data-testid': 'pen-stop', onclick: () => stopPen() }, icon('check'), 'Terminer')),
     ];
     panelHost.replaceChildren(h('aside', { class: 'pn', 'data-testid': 'atelier-panel' },
       h('div', { class: 'pn-h' }, h('div', { class: 'pn-ic' }, icon('draw')),
-        h('div', { class: 'pn-t' }, h('div', { class: 'pn-t1' }, v.name), h('div', { class: 'pn-t2' }, 'Crayon et texte')),
+        h('div', { class: 'pn-t' }, h('div', { class: 'pn-t1' }, v.name), h('div', { class: 'pn-t2' }, 'Crayon, texte et image')),
         h('button', { class: 'btn btn-ghost btn-icon', type: 'button', title: 'Terminer le dessin', onclick: () => stopPen() }, icon('close'))),
       h('div', { class: 'pn-b' }, ...body),
       h('div', { class: 'pn-f' }, saveBtn)));
   }
+  /** Outil image : choisir ou importer l'image, puis régler celle qui est collée. */
+  function imageBody(v: Volume, b: <T extends Bound>(x: T) => HTMLElement): (Node | null)[] {
+    const choices = imageChoices();
+    const grid = h('div', { class: 'at-imgs', 'data-testid': 'pen-images' },
+      ...choices.map(c => h('button', { class: 'at-img' + (sameImage(c.data) ? ' on' : ''), type: 'button', title: c.name, 'aria-label': 'Image ' + c.name,
+        style: { backgroundImage: `url(${c.data})` }, onclick: () => void useImage(c.name, c.data) })));
+    const out: (Node | null)[] = [
+      section('Image à coller', choices.length ? grid : null,
+        h('button', { class: 'btn ' + (choices.length ? 'btn-secondary' : 'btn-primary'), type: 'button', 'data-testid': 'pen-import', onclick: () => importImage() }, icon('upload_file'), 'Importer une image'),
+        h('p', { class: 'p-help' }, `PNG ou JPG, ${MAX_IMAGE_MB} Mo maximum (par exemple faite sur Canva). Utilise des images faites par toi ou libres de droits.`)),
+      h('p', { class: 'p-help' }, pen.img ? h('span', null, h('b', null, 'Clique sur la face'), ' pour coller l’image. Clique sur une image déjà collée pour la régler, glisse-la pour la déplacer.')
+        : 'Choisis une image ci-dessus, puis clique sur la face.'),
+    ];
+    const d = selImage();
+    if (d) {
+      const s = view.surfaceOf(v, pen.face);
+      const ratio = d.h / d.w;
+      const tour = s?.kind === 'tour';
+      out.push(section(h('span', null, 'Image collée : ', h('b', null, d.name)),
+        h('div', { class: 'g2' },
+          b(numberField({ label: 'Largeur', unit: 'cm', min: 1, max: 600, get: () => (selImage()?.w ?? 0) * 100,
+            set: val => editImage(x => { const k = x.h / x.w; x.w = r3(val / 100); x.h = r3(x.w * k); }) })),
+          b(numberField({ label: 'Tourner', unit: '°', min: -360, max: 360, get: () => selImage()?.rot ?? 0,
+            set: a => editImage(x => { const n = norm360(a); if (n) x.rot = n; else delete x.rot; }) }))),
+        s ? h('div', { class: 'g2' },
+          button(tour ? 'Tout le tour' : 'Remplir la face', tour ? '360' : 'fit_screen', 'btn-secondary', () => editImage(x => {
+            // Tour : l'image fait juste une fois le tour (étiquette). Face : elle la couvre toute, ce qui dépasse est coupé.
+            const w = tour ? (s.lying ? s.h / ratio : s.w) : Math.max(s.w, s.h / ratio); x.x = 0; x.y = 0; x.w = r3(w); x.h = r3(w * ratio); delete x.rot;
+          }), tour ? 'L’image fait tout le tour, comme une étiquette' : 'L’image couvre toute la face (ce qui dépasse est coupé)'),
+          button('Au centre', 'filter_center_focus', 'btn-secondary', () => editImage(x => { x.x = 0; x.y = 0; }))) : null,
+        button('Retirer cette image', 'delete', 'btn-danger', () => { const id = pen.imgSel; pen.imgSel = null; edit(x => { const l = x.dessins?.[pen.face]; if (l) x.dessins![pen.face] = l.filter(q => !(q.k === 'image' && q.id === id)); }); })));
+    }
+    return out;
+  }
+  const sameImage = (data: string) => !!pen.img && (pen.img.data === data || pen.img.src === data);
   /** Pastilles de couleur ; un modèle importé peut garder ses couleurs d'origine (couleur vide). */
   function colorPicker(v: Volume): HTMLElement {
     const sw = swatches(COLORS, () => vol()?.color ?? '', c => edit(x => { x.color = c; }), 'sws8');
@@ -569,6 +674,8 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
     undo.disabled = !st.canUndo; redo.disabled = !st.canRedo;
   }
   st.subscribe(() => renderAll());
+  // Une image collée finit d'être décodée (création rouverte) : on repeint ses faces.
+  const offImg = onDessinImage(() => { if (el.isConnected) view.sync(); });
 
   async function save() {
     if (!st.doc.volumes.length) return;
@@ -597,7 +704,7 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
     }
   };
   window.addEventListener('keydown', onKey);
-  const cleanup = () => { window.removeEventListener('keydown', onKey); view.dispose(); };
+  const cleanup = () => { window.removeEventListener('keydown', onKey); offImg(); view.dispose(); };
 
   renderAll();
   requestAnimationFrame(() => view.frame());
@@ -605,6 +712,7 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
   return el;
 }
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
+const CANT_DRAW = 'Le crayon et les images marchent sur la boîte, la boîte arrondie, le plan, le cylindre, le tube, la porte, les tiroirs et l’étagère.';
 /** « Table » → « Table (copie) », « Table (copie) » → « Table (copie 2) »… (40 caractères maximum). */
 function copyName(name: string) {
   const m = /^(.*?) \(copie(?: (\d+))?\)$/.exec(name);
@@ -647,14 +755,17 @@ class AtelierView {
     const id = this.selected();
     return this.group.children.find(o => o.userData.volume === id);
   }
-  /** Place la caméra bien en face d'une face du volume choisi. */
+  /** Surface décorable d'un volume (repère centré sur son encombrement). */
+  surfaceOf(v: Volume, face: Face): Surface { const { bw, bh, bd } = volumeBox(v); return surface(v, face, bw, bh, bd); }
+  /** Place la caméra bien en face d'une face du volume choisi (pour le tour : face au devant). */
   lookAtFace(face: Face) {
     const v = this.st.doc.volumes.find(x => x.id === this.selected()), obj = this.selObject();
     if (!v || !obj) return;
     obj.updateMatrixWorld(true);
-    const { bw, bh, bd } = volumeBox(v), f = faceFrame(face, bw, bh, bd);
+    const f = this.surfaceOf(v, face);
     const c = obj.localToWorld(f.c.clone()), n = f.n.clone().transformDirection(obj.matrixWorld);
-    const fit = Math.max(f.h, f.w / Math.max(this.camera.aspect, 0.3)) * 1.35 / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    const fw = f.kind === 'tour' && !f.lying ? 2 * f.r : f.w, fh = f.kind === 'tour' && f.lying ? 2 * f.r : f.h;
+    const fit = Math.max(fh, fw / Math.max(this.camera.aspect, 0.3)) * 1.35 / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
     const dist = Math.max(fit, 0.5);
     // Une face du dessus ou du dessous : léger décalage vers l'avant, pour que le haut de l'écran soit l'arrière (ou l'avant).
     const nudge = Math.abs(n.y) > 0.99 ? new THREE.Vector3(0, 0, 0.002 * dist) : new THREE.Vector3();
@@ -719,13 +830,16 @@ class AtelierView {
     const v = this.st.doc.volumes.find(x => x.id === this.selected());
     const obj = this.selObject();
     if (v && obj && this.penHooks) {
-      // Crayon : la face choisie est entourée en orange.
-      const { bw, bh, bd } = volumeBox(v), f = faceFrame(this.penHooks.pen.face, bw, bh, bd);
-      const corner = (a: number, b: number) => f.c.clone().addScaledVector(f.u, a * f.w / 2).addScaledVector(f.v, b * f.h / 2);
-      const loop = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]),
-        new THREE.LineBasicMaterial({ color: '#BF4E36', depthTest: false, transparent: true }));
-      loop.renderOrder = 10; loop.raycast = () => {};
-      obj.add(loop);
+      // Crayon : la face choisie est entourée en orange (le tour : ses deux bords).
+      const f = this.surfaceOf(v, this.penHooks.pen.face);
+      for (const pts of outline(f)) {
+        const loop = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#BF4E36', depthTest: false, transparent: true }));
+        loop.renderOrder = 10; loop.raycast = () => {};
+        obj.add(loop);
+      }
+      // Image collée choisie : cadre pointillé (sur une face plane ou un bout rond).
+      const im = this.penHooks.pen.imgSel ? v.dessins?.[this.penHooks.pen.face]?.find(d => d.k === 'image' && d.id === this.penHooks!.pen.imgSel) : null;
+      if (im?.k === 'image') obj.add(imageFrame(f, im));
     } else if (v && !v.hidden) {
       const mesh = this.group.children.find(m => m.userData.volume === v.id) as THREE.Mesh | undefined;
       if (mesh) {
@@ -747,31 +861,38 @@ class AtelierView {
     let down: { x: number; y: number } | null = null;
     const rayAt = (e: PointerEvent) => {
       const r = cv.getBoundingClientRect();
+      this.camera.updateMatrixWorld(); // la vue vient peut-être de se placer face à une face, sans image affichée depuis
       this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
       return this.ray;
     };
-    // Crayon : trait en cours (volume, face, repère de la face dans le volume).
-    let stroke: { id: string; face: Face; f: FaceFrame; obj: THREE.Object3D; last: [number, number]; min: number } | null = null;
-    /** Point de la face (m, depuis son centre) sous le pointeur, ou null si le rayon passe à côté ou par derrière. */
-    const facePoint = (e: PointerEvent, obj: THREE.Object3D, f: FaceFrame, strict: boolean): [number, number] | null => {
+    // Crayon : trait en cours (volume, face, surface dans le volume).
+    let stroke: { id: string; face: Face; f: Surface; obj: THREE.Object3D; last: [number, number]; min: number } | null = null;
+    // Image collée qu'on déplace : point de départ et position de départ.
+    let imgDrag: { id: string; face: Face; img: string; f: Surface; obj: THREE.Object3D; start: [number, number]; x: number; y: number; moved: boolean } | null = null;
+    /** Point de la surface (m, depuis son centre, à plat) sous le pointeur, ou null si le rayon passe à côté ou par derrière. */
+    const facePoint = (e: PointerEvent, obj: THREE.Object3D, f: Surface, strict: boolean): [number, number] | null => {
       obj.updateMatrixWorld(true);
-      const ray = rayAt(e).ray.clone().applyMatrix4(obj.matrixWorld.clone().invert());
-      if (strict && ray.direction.dot(f.n) >= 0) return null;
-      const p = ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(f.n, f.c), new THREE.Vector3());
-      if (!p) return null;
-      p.sub(f.c);
-      const x = p.dot(f.u), y = p.dot(f.v);
-      if (strict && (Math.abs(x) > f.w / 2 + 0.005 || Math.abs(y) > f.h / 2 + 0.005)) return null;
-      return [r3(x), r3(y)];
+      const at = surfacePoint(rayAt(e).ray.clone().applyMatrix4(obj.matrixWorld.clone().invert()), f, strict);
+      return at && [r3(at[0]), r3(at[1])];
     };
     /** Clic avec le crayon : dessiner, écrire, ou choisir une face. Renvoie vrai si le clic est pris. */
     const penDown = (e: PointerEvent, P: PenHooks) => {
       const v = this.st.doc.volumes.find(x => x.id === this.selected()), obj = this.selObject();
       if (v && obj) {
-        const { bw, bh, bd } = volumeBox(v), face = P.pen.face, f = faceFrame(face, bw, bh, bd);
+        const face = P.pen.face, f = this.surfaceOf(v, face);
         const at = facePoint(e, obj, f, true);
         if (at) {
           if (P.pen.tool === 'texte') { P.placeText(at[0], at[1]); return true; }
+          if (P.pen.tool === 'image') {
+            // Sur une image déjà collée : la choisir et la déplacer ; ailleurs : coller l'image choisie.
+            const hitImg = imageAt(v.dessins?.[face] ?? [], at, f);
+            const id = hitImg?.id ?? P.placeImage(at[0], at[1], f);
+            if (!id) return true;
+            if (hitImg) P.selectImage(id);
+            const d = this.st.doc.volumes.find(q => q.id === v.id)?.dessins?.[face]?.find(q => q.k === 'image' && q.id === id);
+            if (d?.k === 'image') { this.st.begin(); imgDrag = { id: v.id, face, img: id, f, obj: this.selObject()!, start: at, x: d.x, y: d.y, moved: false }; }
+            return true;
+          }
           const { tool, color, size } = P.pen;
           this.st.begin();
           this.st.live(doc => { const x = doc.volumes.find(q => q.id === v.id)!; ((x.dessins ??= {})[face] ??= []).push({ k: 'trait', outil: tool, c: color, e: size, p: [...at] }); });
@@ -785,7 +906,7 @@ class AtelierView {
       const id = hit.object.userData.volume as string, top = this.group.children.find(o => o.userData.volume === id), hv = this.st.doc.volumes.find(x => x.id === id);
       if (!top || !hv) return false;
       const { bw, bh, bd } = volumeBox(hv);
-      P.pick(id, nearestFace(top.worldToLocal(hit.point.clone()), bw, bh, bd));
+      P.pick(id, faceAt(hv, top.worldToLocal(hit.point.clone()), bw, bh, bd));
       return true;
     };
     this.el.addEventListener('pointerdown', e => {
@@ -806,9 +927,20 @@ class AtelierView {
       this.controls.enabled = false; this.st.begin(); cv.setPointerCapture(e.pointerId);
     }, { capture: true });
     this.el.addEventListener('pointermove', e => {
+      if (imgDrag) {
+        const g = imgDrag, at = facePoint(e, g.obj, g.f, false);
+        if (!at) return;
+        const dx = at[0] - g.start[0], dy = at[1] - g.start[1];
+        if (!g.moved && Math.hypot(dx, dy) < 0.004) return;
+        g.moved = true;
+        this.st.live(doc => { const d = doc.volumes.find(q => q.id === g.id)?.dessins?.[g.face]?.find(q => q.k === 'image' && q.id === g.img); if (d?.k === 'image') { d.x = r3(g.x + dx); d.y = r3(g.y + dy); } });
+        return;
+      }
       if (stroke) {
         const s = stroke, at = facePoint(e, s.obj, s.f, false);
         if (!at || Math.hypot(at[0] - s.last[0], at[1] - s.last[1]) < s.min) return;
+        // Le trait passe la couture du tour (derrière) : on ne relie pas les deux bouts.
+        if (s.f.kind === 'tour' && (Math.abs(at[0] - s.last[0]) > s.f.w / 2 || Math.abs(at[1] - s.last[1]) > s.f.h / 2)) return;
         s.last = at;
         this.st.live(doc => { const l = doc.volumes.find(q => q.id === s.id)?.dessins?.[s.face]; const d = l?.[l.length - 1]; if (d?.k === 'trait') d.p.push(...at); });
         return;
@@ -821,6 +953,7 @@ class AtelierView {
     });
     const up = (e: PointerEvent) => {
       if (stroke) { this.st.end(); stroke = null; }
+      else if (imgDrag) { this.st.end(); imgDrag = null; }
       else if (drag) { this.st.end(); drag = null; }
       else if (down && !this.penHooks && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.select(null);
       down = null; this.controls.enabled = true;
@@ -832,4 +965,48 @@ class AtelierView {
     cancelAnimationFrame(this.raf); this.ro.disconnect(); this.controls.dispose();
     this.renderer.dispose(); this.renderer.forceContextLoss();
   }
+}
+
+/** Image collée sous un point de la surface (la dernière collée est au-dessus). Le tour se referme sur lui-même. */
+function imageAt(items: Dessin[], at: [number, number], f: Surface): ImageItem | null {
+  const shifts = f.kind === 'tour' ? (f.lying ? [[0, 0], [0, f.h], [0, -f.h]] : [[0, 0], [f.w, 0], [-f.w, 0]]) : [[0, 0]];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const d = items[i];
+    if (d.k !== 'image') continue;
+    const a = THREE.MathUtils.degToRad(d.rot ?? 0);
+    for (const [sx, sy] of shifts) {
+      const px = at[0] + sx - d.x, py = at[1] + sy - d.y;
+      // Rotation inverse (l'image est tournée dans le sens horaire).
+      const lx = px * Math.cos(a) - py * Math.sin(a), ly = px * Math.sin(a) + py * Math.cos(a);
+      if (Math.abs(lx) <= d.w / 2 && Math.abs(ly) <= d.h / 2) return d;
+    }
+  }
+  return null;
+}
+/** Cadre pointillé autour de l'image collée choisie (sur le tour : suit l'arrondi). */
+function imageFrame(f: Surface, d: ImageItem): THREE.Object3D {
+  const a = THREE.MathUtils.degToRad(d.rot ?? 0), pts: THREE.Vector3[] = [];
+  const corners: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  const toFlat = (cx: number, cy: number): [number, number] => {
+    const x = cx * d.w / 2, y = cy * d.h / 2;
+    return [d.x + x * Math.cos(a) + y * Math.sin(a), d.y - x * Math.sin(a) + y * Math.cos(a)];
+  };
+  for (let k = 0; k < 4; k++) {
+    const [x0, y0] = corners[k], [x1, y1] = corners[(k + 1) % 4];
+    for (let i = 0; i < 16; i++) {
+      const t = i / 16;
+      let [fx, fy] = toFlat(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+      // Le cadre s'arrête au bord de la face (une image plus grande est coupée).
+      if (f.kind !== 'tour' || f.lying) fx = THREE.MathUtils.clamp(fx, -f.w / 2, f.w / 2);
+      if (f.kind !== 'tour' || !f.lying) fy = THREE.MathUtils.clamp(fy, -f.h / 2, f.h / 2);
+      if (f.kind === 'tour') {
+        const R = f.r * 1.006;
+        if (f.lying) { const ang = fy / f.r; pts.push(new THREE.Vector3(fx, R * Math.sin(ang), R * Math.cos(ang))); }
+        else { const ang = fx / f.r; pts.push(new THREE.Vector3(R * Math.sin(ang), fy, R * Math.cos(ang))); }
+      } else pts.push(f.c.clone().addScaledVector(f.u, fx).addScaledVector(f.v, fy).addScaledVector(f.n, 0.002));
+    }
+  }
+  const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: '#2F4FA2', dashSize: 0.015, gapSize: 0.01, depthTest: false, transparent: true }));
+  line.computeLineDistances(); line.renderOrder = 11; line.raycast = () => {};
+  return line;
 }

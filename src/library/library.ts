@@ -4,6 +4,7 @@ import catalogue from '../../library/catalogue.json';
 import { VOLUME_MODELS, type Part } from './volumes';
 import type { Creation, Volume } from '../model/types';
 import { buildVolumes } from './volumes3d';
+import { loadDessinImages } from './dessins3d';
 import { EXTERIOR_MODELS } from './exterior';
 
 /* Bibliothèque de mobilier. Les modèles GLB sont intégrés au fichier HTML (base64, voir scripts/build-library.mjs) :
@@ -200,7 +201,7 @@ export function loadProto(id: string): Promise<Proto> {
     let triangles = 0;
     let obj: THREE.Object3D;
     if (item.parts) obj = buildParts(item.parts);
-    else if (item.volumes) obj = buildVolumes(item.volumes);
+    else if (item.volumes) { await loadDessinImages(item.volumes); obj = buildVolumes(item.volumes); }
     else if (item.glb || item.glbBuffer) {
       const gltf = await loader.parseAsync(item.glbBuffer ?? dataUrlToBuffer(item.glb!), '');
       obj = gltf.scene;
