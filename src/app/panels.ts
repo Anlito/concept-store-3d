@@ -249,7 +249,7 @@ function etageBloc(ctx: Ctx) {
   const d = ctx.store.doc;
   if (niveauActif(d) === 0) return section('Étage',
     h('p', { class: 'p-help' }, aUnEtage(d) ? 'La boutique a un étage : choisis « Étage » en haut à droite de la vue pour y travailler.' : 'Une boutique sur deux niveaux ? L’étage peut être plus petit que le rez-de-chaussée, pas plus grand.'),
-    aUnEtage(d) ? null : button('Ajouter un étage', 'add', 'btn-secondary', () => ajouterUnEtage(ctx)));
+    aUnEtage(d) ? button('Supprimer l’étage', 'delete', 'btn-danger', () => void supprimerEtage(ctx)) : button('Ajouter un étage', 'add', 'btn-secondary', () => ajouterUnEtage(ctx)));
   const pts = d.floor?.points ?? [];
   return section('Étage',
     pts.length && !dansLeRdc(d, pts) ? alert('warning', 'L’étage dépasse', ETAGE_TROP_GRAND + ' Rapproche ses coins (en pointillés : le rez-de-chaussée).') : null,

@@ -582,6 +582,9 @@
 .lvl-add, .lvl-voir { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
 .lvl-add { color: var(--accent-hover); }
 .lvl-voir.on { color: var(--accent-hover); }
+.lvl-del { display: flex; align-items: center; gap: 4px; border: none; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.12); font: inherit; font-weight: 700; font-size: 12px; color: var(--text-2); padding: 6px 10px; border-radius: 10px; cursor: pointer; }
+.lvl-del .ic { font-size: 16px; }
+.lvl-del:hover { background: #fdecea; color: #c62828; }
 
 /* Plan A3 d'une boutique à étage : une feuille par niveau */
 .ex-pages { display: flex; gap: 6px; justify-content: center; }

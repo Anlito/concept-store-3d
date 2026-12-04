@@ -75,11 +75,34 @@ test('l’étage peut être plus petit, jamais plus grand que le rez-de-chaussé
   expect(d.floor.points.every((q: any) => q.x >= 0)).toBe(true);
   // Sans escalier : rappel dans le panneau
   await expect(page.getByTestId('panel')).toContainText('Pense à l’escalier');
-  // Supprimer l'étage
+  // Supprimer l'étage (vide : sans confirmation)
   await page.getByRole('button', { name: 'Supprimer l’étage' }).click();
+  d = await doc(page);
+  expect(d.autreNiveau).toBeUndefined();
+  await expect(page.locator('.lvl-add')).toBeVisible();
+});
+
+test('retirer l’étage : « Annuler » juste après l’ajout, ou bouton du sélecteur depuis le rez-de-chaussée', async ({ page }) => {
+  await poserEscalier(page);
+  await page.keyboard.press('Escape');
+  // Ajout par erreur : « Annuler » dans le message
+  await page.locator('.lvl-add').click();
+  await page.getByRole('status').getByRole('button', { name: 'Annuler' }).click();
+  let d = await doc(page);
+  expect(d.autreNiveau).toBeUndefined();
+  expect(d.niveau ?? 0).toBe(0);
+  expect(d.objects.length).toBeGreaterThan(0); // le rez-de-chaussée est intact
+  // Étage avec un meuble, retiré depuis le rez-de-chaussée et un autre outil : confirmation demandée
+  await page.locator('.lvl-add').click();
+  await page.evaluate(() => (window as any).cs3d.store.update((x: any) => { x.objects.push({ ...x.autreNiveau.objects[0], id: 'etage-1' }); }));
+  await page.locator('.lvl-b[data-niveau="0"]').click();
+  await page.locator('[data-tool=mobilier]').click();
+  await page.keyboard.press('Escape');
+  await page.locator('.lvl-del').click();
   await page.getByRole('dialog').getByRole('button', { name: 'Supprimer l’étage' }).click();
   d = await doc(page);
   expect(d.autreNiveau).toBeUndefined();
+  expect(d.objects.some((o: any) => o.id === 'etage-1')).toBe(false);
   await expect(page.locator('.lvl-add')).toBeVisible();
 });
 

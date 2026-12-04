@@ -12,7 +12,7 @@ import { openPhotoDialog } from './photoDialog';
 import { helpButton, offerTour } from './guide/guide';
 import { stepsButton } from './guide/steps';
 import { copyObjects, duplicateObjects, nudgeObjects, pasteObjects, rotateObjects, selectedIds } from './objectActions';
-import { ajouterUnEtage, changerNiveau, closeDraft, deleteSelection, stopPartitions } from './actions';
+import { ajouterUnEtage, changerNiveau, closeDraft, deleteSelection, stopPartitions, supprimerEtage } from './actions';
 import { NIVEAU_LABEL, aUnEtage, niveauActif } from '../model/levels';
 import { wallSegs, wallStyleOf } from '../model/project';
 import { rooms } from '../model/rooms';
@@ -198,7 +198,8 @@ export class Editor {
         icon(k ? 'vertical_align_top' : 'vertical_align_bottom'), k ? 'Étage' : 'RDC');
       const voir = ui.s.view === '3d' ? h('button', { type: 'button', class: 'lvl-voir' + (ui.s.voirAutre ? ' on' : ''), title: n ? 'Afficher le rez-de-chaussée en dessous' : 'Afficher l’étage au-dessus',
         onclick: () => ui.set({ voirAutre: !ui.s.voirAutre }) }, icon(ui.s.voirAutre ? 'visibility' : 'visibility_off'), n ? 'Voir le RDC' : 'Voir l’étage') : null;
-      el.replaceChildren(h('div', { class: 'lvl-seg', role: 'group', 'aria-label': 'Niveau' }, b(1), b(0)), ...(voir ? [voir] : []));
+      const suppr = h('button', { type: 'button', class: 'lvl-del', title: 'Retirer l’étage (le rez-de-chaussée ne change pas)', onclick: () => void supprimerEtage(this.ctx) }, icon('delete'), 'Retirer l’étage');
+      el.replaceChildren(h('div', { class: 'lvl-seg', role: 'group', 'aria-label': 'Niveau' }, b(1), b(0)), ...(voir ? [voir] : []), suppr);
       el.title = NIVEAU_LABEL[n];
     };
     store.subscribe(refresh); ui.subscribe(refresh); refresh();

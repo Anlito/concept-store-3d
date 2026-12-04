@@ -127,12 +127,22 @@ export function ajouterUnEtage(ctx: Ctx) {
   ctx.store.update(x => ajouterEtage(x));
   changerNiveau(ctx, 1);
   ctx.ui.set({ tool: 'sol' });
-  toast('Étage ajouté, de la même surface que le rez-de-chaussée : tu peux le rétrécir (outil Surface). Pense à l’escalier : Mobilier › Escaliers.');
+  toast('Étage ajouté, de la même surface que le rez-de-chaussée : tu peux le rétrécir (outil Surface). Pense à l’escalier : Mobilier › Escaliers.',
+    { label: 'Annuler', run: () => void supprimerEtage(ctx) });
 }
+/** L'étage n'a encore rien (ni cloison, ni ouverture, ni meuble, ni image, ni revêtement) : on le retire sans demander. */
+function etageVide(ctx: Ctx) {
+  const d = ctx.store.doc, e = niveauActif(d) === 1 ? d : d.autreNiveau;
+  return !e || [e.partitions, e.openings, e.objects, e.images, e.rooms, e.pans].every(l => !l?.length);
+}
+/** Retire l'étage (depuis l'étage ou le rez-de-chaussée). Demande confirmation s'il contient déjà quelque chose. */
 export async function supprimerEtage(ctx: Ctx) {
-  const ok = await choose('Supprimer l’étage ?', 'Ses cloisons, ses ouvertures, ses meubles et ses images seront effacés. Le rez-de-chaussée ne change pas.',
-    [{ label: 'Annuler', value: 'non', cls: 'btn-ghost' }, { label: 'Supprimer l’étage', value: 'oui', cls: 'btn-danger', icon: 'delete' }]);
-  if (ok !== 'oui') return;
+  if (!ctx.store.doc.autreNiveau) return;
+  if (!etageVide(ctx)) {
+    const ok = await choose('Supprimer l’étage ?', 'Ses cloisons, ses ouvertures, ses meubles et ses images seront effacés. Le rez-de-chaussée ne change pas.',
+      [{ label: 'Annuler', value: 'non', cls: 'btn-ghost' }, { label: 'Supprimer l’étage', value: 'oui', cls: 'btn-danger', icon: 'delete' }]);
+    if (ok !== 'oui' || !ctx.store.doc.autreNiveau) return;
+  }
   changerNiveau(ctx, 0);
   ctx.store.update(d => { delete d.autreNiveau; delete d.niveau; });
   ctx.ui.set({ voirAutre: false, sel: null });
