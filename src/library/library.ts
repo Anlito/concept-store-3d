@@ -216,11 +216,45 @@ export function loadProto(id: string): Promise<Proto> {
   return p;
 }
 
+/* Texture d'un modèle (photo de bois, motif…) passée en gris clair, pour la teinter.
+   Le moteur multiplie la couleur choisie par la texture : sur un bois brun-orangé, un rose
+   devenait orange ou rouge. En gris clair (moyenne ≈ 92 %), le veinage reste et la couleur
+   affichée est celle du nuancier. Calculée une fois par texture. */
+const grays = new WeakMap<THREE.Texture, THREE.Texture>();
+function grayMap(t: THREE.Texture): THREE.Texture {
+  let g = grays.get(t);
+  if (g) return g;
+  g = t;
+  const img = t.image as CanvasImageSource & { width: number; height: number } | null;
+  if (img && img.width && img.height) {
+    const k = Math.min(1, 1024 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const px = ctx.getImageData(0, 0, c.width, c.height), d = px.data;
+      let sum = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0) { sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; n++; }
+      const f = n && sum ? 235 / (sum / n) : 1;
+      for (let i = 0; i < d.length; i += 4) {
+        const v = Math.min(255, (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) * f);
+        d[i] = d[i + 1] = d[i + 2] = v;
+      }
+      ctx.putImageData(px, 0, 0);
+      // garde répétition, retournement et espace de couleur ; nouvelle source : l'image d'origine reste intacte
+      g = t.clone(); g.source = new THREE.Source(c); g.needsUpdate = true;
+    }
+  }
+  grays.set(t, g);
+  return g;
+}
+
 /** Copie d'un prototype, avec la couleur choisie (le matériau principal est cloné). */
 export function instantiate(proto: Proto, color: string | null): THREE.Object3D {
   const o = proto.object.clone(true);
   if (color && proto.main) {
     const m = proto.main.clone(); m.color.set(color);
+    if (m.map && !proto.main.userData.atelier) m.map = grayMap(m.map); // les matières de l'atelier sont déjà grises
     o.traverse(c => {
       const mesh = c as THREE.Mesh; if (!mesh.isMesh) return;
       if (Array.isArray(mesh.material)) mesh.material = mesh.material.map(x => x === proto.main ? m : x);
