@@ -13,6 +13,7 @@ import { CATEGORIES } from '../library/library';
 import { ELEMENT_TYPES, VOLUME_LABEL, VOLUME_TYPES, buildVolumes, isElement, newVolume, totalSize, volumeBox, volumeMesh, MATIERES } from '../library/volumes3d';
 import { type MatiereInfo, matierePreview } from '../library/matieres';
 import { saveCreation } from './creations';
+import { openPrint3d } from './print3dDialog';
 import { helpButton, offerTour } from './guide/guide';
 
 /* Atelier de création de mobilier (maquette 05) : l'élève assemble des volumes simples (boîte, cylindre,
@@ -404,10 +405,14 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
       nameIn.addEventListener('keydown', e => e.stopPropagation());
       nameIn.addEventListener('change', () => st.update(d => { d.name = nameIn.value.trim() || 'Mon meuble'; }));
       binds.push({ el: nameIn, refresh: () => { if (document.activeElement !== nameIn) nameIn.value = st.doc.name; } });
+      const printBtn = h('button', { class: 'btn btn-secondary', type: 'button', 'data-testid': 'atelier-print3d', onclick: () => print3d() }, icon('deployed_code'), 'Imprimer en 3D (STL, OBJ)');
+      binds.push({ el: printBtn, refresh: () => { printBtn.disabled = !st.doc.volumes.length; } });
       body = [
         h('label', { class: 'tf' }, 'Nom du meuble', nameIn),
         h('p', { class: 'p-help' }, h('b', null, 'Ajoute des volumes'), ' à gauche, puis clique sur un volume pour régler ses dimensions, sa position et sa couleur. Tu peux aussi le ', h('b', null, 'glisser'), ' sur le plateau.'),
         h('p', { class: 'p-help' }, 'Astuce : la position est mesurée depuis le coin du meuble, marqué par les deux traits orange du plateau.'),
+        section('Impression 3D', printBtn,
+          h('p', { class: 'p-help' }, 'Télécharge le meuble à l’échelle de la maquette, pour l’imprimante 3D.')),
       ];
     }
     const title = v ? v.name : 'Mon meuble';
@@ -418,6 +423,11 @@ export function atelierScreen(ctx: Ctx, opts: { creation?: Creation; copy?: bool
       h('div', { class: 'pn-b' }, ...body),
       h('div', { class: 'pn-f' }, saveBtn)));
     binds.forEach(x => x.refresh());
+  }
+  /** Fichier STL / OBJ du meuble en cours (volumes masqués compris : ils ne sont cachés que dans l'atelier). */
+  function print3d() {
+    const vols = st.doc.volumes;
+    openPrint3d(ctx, { name: st.doc.name, object: buildVolumes(vols), names: id => vols.find(v => v.id === id)?.name });
   }
   /** Panneau du crayon : face, outil, épaisseur ou texte, couleur. */
   function penPanel(v: Volume) {

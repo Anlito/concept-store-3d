@@ -6,6 +6,7 @@ import { thumbnail } from '../library/thumbs';
 import { HEAVY_MB, canPickFolder, corrections, hasRememberedFolder, onProfChanged, pickProfFolder, profStatus, restoreProfFolder, setCorrection } from '../library/profFolder';
 import { button, toast } from '../ui/components';
 import { NOMBRE_MAX, addObject } from './objectActions';
+import { openPrint3d } from './print3dDialog';
 
 /* Tiroir « Bibliothèque de mobilier » (maquette 04) : onglets, catégories, recherche, cartes, « Placer ». */
 
@@ -37,6 +38,13 @@ export function libraryDrawer(ctx: Ctx) {
   const place = h('button', { class: 'btn btn-primary btn-lg', type: 'button', disabled: true, onclick: () => selected && doPlace(selected, nombre) }, icon('add_location_alt'), 'Placer dans la boutique');
   function libellePlace() { place.replaceChildren(icon('add_location_alt'), nombre > 1 ? `Placer les ${nombre} dans la boutique` : 'Placer dans la boutique'); }
   const close = () => ctx.ui.set({ libraryOpen: false });
+  const print = h('button', { class: 'btn btn-secondary btn-lg', type: 'button', disabled: true, 'data-testid': 'lib-print3d', title: 'Télécharger ce meuble en STL ou OBJ, pour l’imprimante 3D',
+    onclick: () => selected && void print3d(selected) }, icon('deployed_code'), 'Imprimer en 3D');
+  async function print3d(it: LibItem) {
+    const p = await loadProto(it.id);
+    if (p.missing) { toast('Ce modèle n’est pas disponible sur ce poste.', undefined, 'warning'); return; }
+    openPrint3d(ctx, { name: it.name, object: p.object, names: it.volumes ? id => it.volumes!.find(v => v.id === id)?.name : undefined });
+  }
 
   const el = h('section', { class: 'lib', 'data-testid': 'library', 'aria-label': 'Bibliothèque de mobilier' },
     h('div', { class: 'lib-h' },
@@ -47,7 +55,7 @@ export function libraryDrawer(ctx: Ctx) {
       h('button', { class: 'btn btn-secondary', type: 'button', 'data-tour': 'lib-create', onclick: () => ctx.openAtelier() }, icon('handyman'), 'Créer un meuble')),
     tabsEl,
     h('div', { class: 'lib-body' }, catsEl, grid),
-    h('div', { class: 'lib-foot' }, h('div', { class: 'lib-sel' }, footName, footDims), nbEl, place));
+    h('div', { class: 'lib-foot' }, h('div', { class: 'lib-sel' }, footName, footDims), print, nbEl, place));
 
   async function doPlace(it: LibItem, n = 1) { await addObject(ctx, it.id, n); }
 
@@ -125,7 +133,7 @@ export function libraryDrawer(ctx: Ctx) {
   function updateFoot() {
     footName.textContent = selected ? selected.name : 'Choisis un meuble';
     footDims.textContent = selected ? (dims.get(selected.id) ?? '') : 'Double-clic sur une carte pour la placer directement';
-    place.disabled = !selected;
+    place.disabled = !selected; print.disabled = !selected;
   }
   function renderAll() { renderTabs(); renderCats(); renderGrid(); updateFoot(); }
   renderAll();
