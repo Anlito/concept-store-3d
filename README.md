@@ -7,6 +7,14 @@
 - Le dernier correctif synchronisé fiabilise le test des cloisons : la vérification attend la fin du chargement du projet rouvert.
 - Le fonctionnement du projet reste celui décrit ci-dessous : conception du magasin, plan A3, aménagement et objets 3D. Aucune fonction de l’application n’a été modifiée pendant cette intervention de synchronisation et de documentation.
 
+### Version 1.15.0 — impression 3D des meubles (11 décembre 2026)
+
+- **Imprimer en 3D** : bouton dans l'Atelier (panneau du meuble, aucun volume choisi) et en bas de la bibliothèque (meuble choisi). Format **STL** (binaire, pour Cura, PrusaSlicer, Bambu Studio…) ou **OBJ** ; échelle 1:20, 1:33, 1:50 ou 1:100, par défaut celle du plan A3 de la boutique, pour que la pièce aille dans la maquette carton.
+- Fichier en millimètres, z vers le haut, face avant vers l'avant du plateau, posé sur le plateau (z = 0) et centré. Seule la forme est exportée : ni couleur, ni matière, ni dessin, ni image collée.
+- Alertes : partie de moins de 0,8 mm d'épaisseur à l'échelle choisie (nommée pour les volumes de l'Atelier), meuble de plus de 22 cm.
+- Limites : les volumes qui se chevauchent restent des pièces séparées (le trancheur les fusionne) ; pour les modèles du catalogue, l'alerte « trop fin » ne voit que les pièces entières du modèle (un pied fin dans une chaise d'un seul tenant n'est pas signalé).
+- Vérifié : `tests/print3d.spec.ts` (STL 60 × 40 cm → 18 × 12 mm à 1:33, alerte à 1:100, OBJ du catalogue en mm) ; STL d'une chaise du catalogue contrôlé fermé et bien orienté (trimesh). 6 tests échouaient déjà avant ce changement dans cet environnement (atelier réouverture, import d'image, save, prof modèle absent) : non liés.
+
 ### Référence locale et maintenance
 
 Dossier de travail de référence : **Documents/ConceptStore3D**. Dépôt : [Anlito/concept-store-3d](https://github.com/Anlito/concept-store-3d). La branche principale est **main**. Les copies temporaires d’un chat ou les worktrees servent au travail intermédiaire ; elles ne remplacent pas ce dossier.
@@ -39,7 +47,7 @@ même depuis un dossier réseau du collège. Aucune donnée n'est envoyée en li
 3. **Plan A3** : PDF à l'échelle 1 m = 3 cm (murs de 10 cm = carton de 3 mm), cartouche obligatoire,
    enregistrement dans le dossier de l'équipe.
 4. **Sol** et **Murs** : revêtements pièce par pièce ou pan de mur par pan de mur, façade côté rue.
-5. **Mobilier** : bibliothèque de meubles, **Atelier** pour créer les siens : volumes simples, éléments tout faits (porte, tiroirs, étagère, pieds, poignée, rideau, claustra, portant, coussin), 48 couleurs et 14 matières (bois, métal, marbre, velours, cannage, verre…), un crayon pour dessiner ou écrire sur les faces (crayon, feutre, marqueur, craie, pinceau, texte), ou fichier Tinkercad OBJ.
+5. **Mobilier** : bibliothèque de meubles, **Atelier** pour créer les siens : volumes simples, éléments tout faits (porte, tiroirs, étagère, pieds, poignée, rideau, claustra, portant, coussin), 48 couleurs et 14 matières (bois, métal, marbre, velours, cannage, verre…), un crayon pour dessiner ou écrire sur les faces (crayon, feutre, marqueur, craie, pinceau, texte), ou fichier Tinkercad OBJ. Chaque meuble (création de l'Atelier ou modèle de la bibliothèque) se télécharge en **STL ou OBJ pour l'imprimante 3D**, à l'échelle du plan A3 par défaut.
 6. **Images** : affiches, tapisseries, tapis, logos sur la vitrine (PNG ou JPG).
 7. **Vue 3D** et **photos** du rendu (PNG ou JPG) pour la présentation.
 

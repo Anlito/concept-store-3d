@@ -98,6 +98,7 @@ export const FAQ: Record<FaqGroup, Faq[]> = {
     { q: 'Comment centrer ou aligner deux volumes ?', a: 'Choisis un volume, puis **Placer par rapport à…** : choisis le volume de référence et l’alignement.' },
     { q: 'Comment pencher ou tourner un volume ?', a: 'Section **Rotation et inclinaison** : tourner, pencher vers l’avant ou vers la droite. **Remettre droit** annule.' },
     { q: 'Comment importer un modèle Tinkercad ?', a: 'Dans Tinkercad : **Exporter › OBJ**. Ici : **Importer un fichier Tinkercad (OBJ)** et choisis le .zip ou le .obj (5 Mo maximum).' },
+    { q: 'Comment imprimer mon meuble avec une imprimante 3D ?', a: 'Dans l’Atelier, ferme le volume choisi (croix en haut du panneau de droite), puis **Imprimer en 3D**. Ou dans la bibliothèque : choisis le meuble, puis **Imprimer en 3D**. Garde l’échelle **plan A3** pour qu’il aille dans la maquette, choisis **STL**, puis ouvre le fichier dans le logiciel de l’imprimante. Les parties trop fines sont signalées.' },
     { q: 'Mon modèle importé est couché ou trop grand.', a: '**Redresser** le remet debout, **Taille d’origine** reprend les mesures de Tinkercad.' },
     { q: 'Comment modifier une création plus tard ?', a: 'Bibliothèque › **Mes créations** › crayon sur le meuble.' },
     { q: 'Comment faire le même meuble dans d’autres couleurs ?', a: 'Bibliothèque › **Mes créations** › bouton **Dupliquer** (deux feuilles) sur le meuble : l’Atelier s’ouvre sur une **copie**. Change couleurs, matières ou tailles, puis **Ajouter à Mes créations**. L’original ne change pas.' },
